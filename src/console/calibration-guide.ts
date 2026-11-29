@@ -6,40 +6,33 @@ import { lootText } from './strings-loot.ts';
 import { calibrationText } from './strings-calibration.ts';
 import { calibrationGuideText } from './strings-calibration-guide.ts';
 
-/** Layout diagrams share the preparation preset; they contain no game artwork. */
+/** Published PC lobby image. The panel loads it from the source; it is not stored in this repository. */
+export const PREPARATION_EXAMPLE_URL = 'https://i.17173cdn.com/2fhnvk/YWxqaGBf/cms3/HcRMkbbsbeaDnuk.png';
+export const PREPARATION_EXAMPLE_CREDIT = 'https://news.17173.com/content/06242024/102401986.shtml';
+
 export function calibrationGuide(ui: WebUi, language: Language): HTMLElement {
-  const T = calibrationGuideText(language), C = calibrationText(language);
-  const D = detectionText(language), L = lootText(language);
+  const T = calibrationGuideText(language);
+  const D = detectionText(language), L = lootText(language), C = calibrationText(language);
   const details = ui.h('details', 'delta-calibration-guide');
   const summary = ui.h('summary', null, T.summary);
-  const examples = ui.h('div', 'delta-calibration-examples');
-  function example(title: string, hint: string) {
-    const figure = ui.h('figure', 'delta-calibration-example');
-    const surface = ui.h('div', 'delta-guide-screen');
-    surface.setAttribute('role', 'img');
-    surface.setAttribute('aria-label', `${title}: ${T.schematic}`);
-    const caption = ui.h('figcaption');
-    const legend = ui.h('ul', 'delta-quick-legend');
-    caption.append(ui.h('h5', 'delta-channel-title', title), legend, ui.h('p', 'delta-note', hint));
-    figure.append(surface, caption);
-    examples.append(figure);
-    return { surface, legend };
+  function shot(): HTMLImageElement {
+    const image = ui.h('img', 'delta-calibration-example-image');
+    image.src = PREPARATION_EXAMPLE_URL;
+    image.alt = T.alt;
+    image.width = 1080;
+    image.height = 595;
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    return image;
   }
-  const preparation = example(T.preparation, T.hint);
-  const silhouettes = ui.h('div', 'delta-guide-squad');
-  silhouettes.setAttribute('aria-hidden', 'true');
-  for (let i = 0; i < 3; i++) silhouettes.append(ui.h('span', 'delta-guide-player'));
-  preparation.surface.append(silhouettes);
-  for (const [key, label] of [['start', C.startTab], ['actions', C.deploymentActions]] as const) {
-    const block = ui.h('span', 'delta-guide-anchor', String(preparation.legend.childElementCount + 1));
-    block.dataset.anchor = key;
-    block.setAttribute('aria-hidden', 'true');
-    preparation.surface.append(block);
-    const item = ui.h('li');
-    item.append(`${block.textContent}. ${label}`);
-    preparation.legend.append(item);
-  }
-  const regions = example(T.regions, T.regionsHint);
+  const clean = ui.h('figure', 'delta-calibration-example');
+  const cleanCaption = ui.h('figcaption');
+  cleanCaption.append(ui.h('h5', 'delta-channel-title', T.preparation), ui.h('p', 'delta-note', T.hint));
+  clean.append(shot(), cleanCaption);
+  const marked = ui.h('figure', 'delta-calibration-example');
+  const surface = ui.h('div', 'delta-quick-preview-surface');
+  surface.append(shot());
+  const legend = ui.h('ul', 'delta-quick-legend');
   for (const { key, label, area } of [
     { key: 'feed', label: D.feed, area: PREPARATION_REFERENCE_REGIONS.combat.roi },
     { key: 'personal', label: C.personal, area: PREPARATION_REFERENCE_REGIONS.combat.personalFeedbackRoi! },
@@ -54,14 +47,23 @@ export function calibrationGuide(ui: WebUi, language: Language): HTMLElement {
     box.style.top = `${area.y * 100}%`;
     box.style.width = `${area.width * 100}%`;
     box.style.height = `${area.height * 100}%`;
-    const marker = ui.h('span', 'delta-quick-marker', String(regions.legend.childElementCount + 1));
+    const marker = ui.h('span', 'delta-quick-marker', String(legend.childElementCount + 1));
     box.append(marker);
     const item = ui.h('li');
     item.dataset.region = key;
     item.append(marker.cloneNode(true), label);
-    regions.surface.append(box);
-    regions.legend.append(item);
+    surface.append(box);
+    legend.append(item);
   }
-  details.append(summary, ui.h('p', 'delta-note', T.schematic), examples, ui.h('p', 'delta-note', C.prepare));
+  const caption = ui.h('figcaption');
+  caption.append(ui.h('h5', 'delta-channel-title', T.regions), legend, ui.h('p', 'delta-note', T.regionsHint));
+  marked.append(surface, caption);
+  const credit = ui.h('a', 'delta-calibration-credit', T.credit);
+  credit.href = PREPARATION_EXAMPLE_CREDIT;
+  credit.target = '_blank';
+  credit.rel = 'noopener noreferrer';
+  const examples = ui.h('div', 'delta-calibration-examples');
+  examples.append(clean, marked);
+  details.append(summary, examples, credit);
   return details;
 }
