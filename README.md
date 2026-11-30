@@ -5,7 +5,7 @@
 <h1 align="center">三角洲观察</h1>
 <p align="center">让 Coo 可以按固定频率观察三角洲的击杀和保险箱。</p>
 <p align="center">简体中文 · <a href="README.en.md" lang="en">English</a></p>
-<p align="center"><code>1.4.0</code> · <code>Windows</code> · <code>Cortico World API 6</code> · <a href="LICENSE">AGPL-3.0-or-later</a></p>
+<p align="center"><code>1.4.1</code> · <code>Windows</code> · <code>Cortico World API 6</code> · <a href="LICENSE">AGPL-3.0-or-later</a></p>
 <p align="center"><a href="#宿主兼容性">宿主兼容性</a>　·　<a href="#安装">安装</a>　·　<a href="#第一次观察">第一次观察</a>　·　<a href="#让-coo-怎么说">回应设置</a>　·　<a href="#开发">开发</a></p>
 
 **Game observer** 是一个可独立安装的 Coopanion World 扩展。它在后台查看你选定的显示器，用本机的 Windows OCR 读取战斗提示，在背包、搜刮或容器画面中寻找红色物品格。事件附带当时的画面，Coo 可以沿用自己的口吻接一句。游戏在屏幕 2 时，桌宠和气泡可以留在原来的位置。
@@ -17,7 +17,7 @@
 
 ## 安装
 
-当前版本为 1.4.0，npm 包为 [cortico-world-delta@1.4.0](https://www.npmjs.com/package/cortico-world-delta/v/1.4.0)。公开版 1.2.0 已撤回。本地试用仍可按下面的步骤从目录安装。
+当前版本为 1.4.1，npm 发布目标为 [cortico-world-delta@1.4.1](https://www.npmjs.com/package/cortico-world-delta/v/1.4.1)。公开版 1.2.0 已撤回。本地试用仍可按下面的步骤从目录安装。
 
 1. 解压本地试用包，在高级模式「扩展 → 从本地安装」选择含 `package.json`、`describe.json` 和 `dist` 的目录，并长期保留该目录。源码目录须先运行 `npm run build`。
 2. 按提示重启，在「我的 World」激活「三角洲观察」，然后打开「运行状态」。
@@ -33,6 +33,8 @@
 准备页与安全箱定位已用 16:9、16:10 画面回放验证；原生 4:3 仍待复核。1×2、2×2、2×3 的外框定位、容量标题和逐格红色候选通过合成回归，三种箱型的真实完整画面仍需逐项验收。[配置流程与保险箱验证范围](documents/observation-setup.md)
 
 一键校准示例使用已公开的端游准备页图片，并标出来源。参考框叠在这张图上；实际选区以校准后的截图为准。成功标记和预览会保留，关闭预览不删除已保存的区域。
+
+在支持面板卸载通知的宿主上，离开观察面板会撤销本次一键配置的临时屏幕授权，已保存的校准区域保留。此清理使用宿主的面板卸载通知接口。`1.4.1` 修复了原先离页清理请求被取消的问题。
 
 开始／暂停观察统一使用顶部固定按钮；一键配置底部和配置页不再提供重复的观察开关。
 

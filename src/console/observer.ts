@@ -1296,9 +1296,6 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   ctx.interval(() => void refreshState(), INTERVAL_MS);
   signal.addEventListener('abort', () => {
     clearImages(); clearCalibration();
-    if (!setup.element.hidden && (preparingScreen || state?.calibrationDisplayId)) {
-      void ctx.invoke('cancelCalibration', []).catch(() => {});
-    }
   }, { once: true });
   return sheet.el;
 }

@@ -3980,7 +3980,7 @@ import { join as join4, resolve } from "node:path";
 // package.json
 var package_default = {
   name: "cortico-world-delta",
-  version: "1.4.0",
+  version: "1.4.1",
   description: "\u8BA9 Coo \u53EF\u4EE5\u6309\u56FA\u5B9A\u9891\u7387\u89C2\u5BDF\u4E09\u89D2\u6D32\u7684\u51FB\u6740\u548C\u4FDD\u9669\u7BB1\u3002",
   license: "AGPL-3.0-or-later",
   repository: {
