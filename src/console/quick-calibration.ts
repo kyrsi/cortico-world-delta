@@ -34,7 +34,7 @@ interface QuickCalibrationContext {
   image(frameId: string, signal: AbortSignal): Promise<Blob>;
   setAspectRatio(ratio: DeltaGameAspectRatio): Promise<void>;
   dismiss(attemptId: string): Promise<void>;
-  openManual(): void;
+  openManual(frameId?: string): void | Promise<void>;
   onChange(): void;
 }
 
@@ -86,9 +86,11 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
   const combatSummary = ui.h('span'), lootSummary = ui.h('span');
   savedAreas.append(combatSummary, lootSummary);
   const enable = ui.h('p', 'delta-note', T.enable);
-  const manual = ui.button(dashboardText(language).calibration, { size: 'sm', onClick: () => {
-    if (hotkeyAttemptId || previewFrameId) cancelAttempt();
-    ctx.openManual();
+  const manual = ui.button(dashboardText(language).calibration, { size: 'sm', onClick: async () => {
+    const frameId = expiresAtMs > Date.now() ? previewFrameId ?? undefined : undefined;
+    // Transfer the retained screenshot before dismissing a hotkey attempt that owns it.
+    await ctx.openManual(frameId);
+    if (!signal.aborted && (previewFrameId === frameId || !frameId) && (hotkeyAttemptId || previewFrameId)) cancelAttempt();
   } });
   manual.dataset.calibrationAction = 'manual';
   const cancel = ui.button(T.cancel, { size: 'sm', onClick: cancelAttempt });

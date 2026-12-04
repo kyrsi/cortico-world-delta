@@ -80,7 +80,7 @@ async function readProfile(region: CapturedRegion, language: DeltaGameLanguage, 
 }
 
 export async function runCalibrationCapture(request: CalibrationWorkerRequest, sink?: IdentityProgressSink): Promise<CalibrationWorkerResult> {
-  // The parent allows 25 seconds for capture, recognition, the final display probe and process exit.
+  // Preparation allows 60 seconds including OCR cold start and local re-reads; identity keeps its 25-second parent deadline.
   const identityDeadline = Date.now() + 20_000;
   let source: DeltaFrameSource | undefined;
   const identity = request.kind === 'identity-suggest';

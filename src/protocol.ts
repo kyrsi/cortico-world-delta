@@ -280,7 +280,7 @@ export interface DeltaPanelMethods {
   calibrationAspectRatioConfigure: { args: [ratio: DeltaGameAspectRatio]; result: DeltaState };
   calibrationApply: { args: [request: DeltaCalibrationApplyRequest]; result: DeltaState };
   calibrationDismiss: { args: [attemptId: string]; result: DeltaState };
-  detectionPreview: { args: []; result: CuaFrame };
+  detectionPreview: { args: [] | [calibrationFrameId: string]; result: CuaFrame };
   detectionPreviewImage: { args: [frameId: string]; result: { $binary: { mime: 'image/jpeg'; base64: string } } };
   revealScreenshot: { args: [request: DeltaScreenshotRevealRequest]; result: Record<string, never> };
   detectionCalibrate: { args: [frameId: string, roi: DeltaRoi, personalFeedbackRoi?: DeltaRoi | null]; result: DeltaState };

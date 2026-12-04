@@ -3980,7 +3980,7 @@ import { join as join4, resolve } from "node:path";
 // package.json
 var package_default = {
   name: "cortico-world-delta",
-  version: "1.3.0",
+  version: "1.4.2",
   description: "\u8BA9 Coo \u53EF\u4EE5\u6309\u56FA\u5B9A\u9891\u7387\u89C2\u5BDF\u4E09\u89D2\u6D32\u7684\u51FB\u6740\u548C\u4FDD\u9669\u7BB1\u3002",
   license: "AGPL-3.0-or-later",
   repository: {
@@ -4374,7 +4374,10 @@ var table = {
     validate: (args) => args.length === 1 && typeof args[0] === "string" ? [args[0]] : null,
     handle: (host, [attemptId]) => host.dismissCalibration(attemptId)
   },
-  detectionPreview: { validate: none, handle: (host) => host.detectionPreview() },
+  detectionPreview: {
+    validate: (args) => !args.length ? [] : args.length === 1 && typeof args[0] === "string" && !!args[0] ? [args[0]] : null,
+    handle: (host, [frameId]) => host.detectionPreview(frameId)
+  },
   detectionPreviewImage: { validate: (args) => args.length === 1 ? [args[0]] : null, handle(host, [frameId]) {
     const preview = host.readablePreview(frameId);
     if (!preview) throw new Error(host.errors.imageUnavailable);
@@ -4462,7 +4465,8 @@ async function runCalibrationOperation(request, signal, progress) {
       };
       const unavailable = () => finish(failure("worker-failed"));
       const cancelled = () => finish(failure("cancelled"));
-      const timer = setTimeout(() => finish(failure("worker-timeout")), request.kind === "calibration-source" ? 5e3 : 25e3);
+      const timeoutMs = request.kind === "calibration-source" ? 5e3 : request.kind === "calibration-suggest" ? 6e4 : 25e3;
+      const timer = setTimeout(() => finish(failure("worker-timeout")), timeoutMs);
       signal.addEventListener("abort", cancelled, { once: true });
       child.on("message", (message) => {
         if (settled) return;
@@ -5238,8 +5242,13 @@ var DeltaWorld = class {
       this.worker.send({ kind: "simulate", requestId, eventId: id, eventKind: request.kind, dedupKey: request.dedupKey ?? id });
     });
   }
-  async detectionPreview(unavailable) {
+  async detectionPreview(unavailable, calibrationFrameId) {
     this.reconcile();
+    if (calibrationFrameId !== void 0) {
+      const preview = this.validCalibrationPreview(calibrationFrameId), policy = this.calibrationPolicy();
+      if (!preview || !policy) throw new Error(unavailable);
+      return this.storeManualPreview(preview.capture, unavailable, policy.revision);
+    }
     if (this.intent !== "running") {
       const policy = this.calibrationPolicy();
       if (!policy || this.calibrationRequest) throw new Error(unavailable);
@@ -5560,7 +5569,7 @@ var DeltaWorld = class {
         if (this.calibrationHotkeyAttempt?.id === attemptId) this.clearCalibrationHotkeyAttempt();
         return this.state();
       },
-      detectionPreview: () => this.detectionPreview(errors.unavailable),
+      detectionPreview: (frameId) => this.detectionPreview(errors.unavailable, frameId),
       readablePreview: (frameId) => this.readablePreview(frameId),
       readableEventCapture: (eventId, part) => this.readableEventCapture(eventId, part),
       canReveal: () => this.screenshotReveal !== null,

@@ -34,7 +34,7 @@ export interface DeltaPanelHost {
   calibrationSuggest(): Promise<DeltaCalibrationSuggestion>;
   calibrationApply(request: DeltaCalibrationApplyRequest): Promise<DeltaState>;
   dismissCalibration(attemptId: string): DeltaState;
-  detectionPreview(): Promise<CuaFrame>;
+  detectionPreview(calibrationFrameId?: string): Promise<CuaFrame>;
   readablePreview(frameId: unknown): DeltaCapture | null;
   readableEventCapture(eventId: string, part: 'full' | 'crop'): DeltaCapture | null;
   canReveal(): boolean;
@@ -183,7 +183,9 @@ const table = {
   }, handle: (host, [request]) => host.calibrationApply(request) },
   calibrationDismiss: { validate: (args): [string] | null => args.length === 1 && typeof args[0] === 'string' ? [args[0]] : null,
     handle: (host, [attemptId]) => host.dismissCalibration(attemptId) },
-  detectionPreview: { validate: none, handle: (host) => host.detectionPreview() },
+  detectionPreview: { validate: (args): [] | [string] | null => !args.length ? []
+    : args.length === 1 && typeof args[0] === 'string' && !!args[0] ? [args[0]] : null,
+    handle: (host, [frameId]) => host.detectionPreview(frameId) },
   detectionPreviewImage: { validate: (args): [string] | null => args.length === 1 ? [args[0] as string] : null, handle(host, [frameId]) {
     const preview = host.readablePreview(frameId);
     if (!preview) throw new Error(host.errors.imageUnavailable);

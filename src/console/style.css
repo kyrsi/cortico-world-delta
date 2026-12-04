@@ -138,14 +138,8 @@
 .delta-calibration-example { min-width: 0; margin: 0; }
 .delta-calibration-example figcaption { margin-top: 10px; }
 .delta-calibration-example .delta-quick-legend { flex-direction: column; align-items: flex-start; }
-.delta-guide-screen { position: relative; aspect-ratio: 16 / 9; border: 1px solid var(--delta-border); border-radius: 6px; background: #25333a; overflow: hidden; }
-.delta-guide-squad { position: absolute; inset: 18% 28% 14%; display: flex; align-items: center; justify-content: space-around; gap: 12%; }
-.delta-guide-player { display: block; position: relative; width: 25%; height: 58%; border-radius: 45% 45% 15% 15%; background: #52666f; }
-.delta-guide-player::before { content: ''; position: absolute; width: 75%; aspect-ratio: 1; bottom: 100%; left: 12.5%; margin-bottom: 4px; border-radius: 50%; background: #71858c; }
-.delta-guide-player:nth-child(2) { transform: scale(1.2); }
-.delta-guide-anchor { position: absolute; display: grid; place-items: center; min-width: 20px; height: 20px; padding-inline: 8px; border: 1px solid #c9dbe3; color: #f5f8fa; background: #40565e; font-size: 12px; font-weight: 700; }
-.delta-guide-anchor[data-anchor='start'] { top: 6%; left: 5%; }
-.delta-guide-anchor[data-anchor='actions'] { right: 5%; bottom: 6%; width: 20%; }
+.delta-calibration-example-image { display: block; width: 100%; height: auto; border-radius: 10px; }
+.delta-calibration-credit { display: inline-block; margin-top: 8px; color: var(--delta-muted); font-size: 12px; text-decoration: underline; }
 .delta-calibration-section {
   display: grid; grid-template-columns: clamp(95px, 16%, 146px) minmax(0, 1fr); align-items: start; gap: 8px;
   margin: 0 var(--delta-section-pad); padding: 16px 0;

@@ -6,6 +6,7 @@ const bundle: WebUiClientBundle = {
   panels: {
     observer: {
       mount(ctx) {
+        ctx.notifyOnUnmount?.('cancelCalibration');
         ctx.root.append(observerView({
           ui: ctx.ui, signal: ctx.signal, language: ctx.language,
           interval: (fn, ms) => { ctx.interval(fn, ms); },

@@ -464,8 +464,13 @@ export class DeltaWorld implements World {
       this.worker!.send({ kind: 'simulate', requestId, eventId: id, eventKind: request.kind, dedupKey: request.dedupKey ?? id });
     });
   }
-  private async detectionPreview(unavailable: string): Promise<CuaFrame> {
+  private async detectionPreview(unavailable: string, calibrationFrameId?: string): Promise<CuaFrame> {
     this.reconcile();
+    if (calibrationFrameId !== undefined) {
+      const preview = this.validCalibrationPreview(calibrationFrameId), policy = this.calibrationPolicy();
+      if (!preview || !policy) throw new Error(unavailable);
+      return this.storeManualPreview(preview.capture, unavailable, policy.revision);
+    }
     if (this.intent !== 'running') {
       const policy = this.calibrationPolicy();
       if (!policy || this.calibrationRequest) throw new Error(unavailable);
@@ -757,7 +762,7 @@ export class DeltaWorld implements World {
         if (this.calibrationHotkeyAttempt?.id === attemptId) this.clearCalibrationHotkeyAttempt();
         return this.state();
       },
-      detectionPreview: () => this.detectionPreview(errors.unavailable),
+      detectionPreview: (frameId) => this.detectionPreview(errors.unavailable, frameId),
       readablePreview: (frameId) => this.readablePreview(frameId),
       readableEventCapture: (eventId, part) => this.readableEventCapture(eventId, part),
       canReveal: () => this.screenshotReveal !== null,

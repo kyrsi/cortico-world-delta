@@ -13,6 +13,7 @@ import { WorldAssembly } from 'cortico/world.ts';
 import { deltaDefinition, DELTA_DEFAULTS } from '../src/index.ts';
 import { calibrationText } from '../src/console/strings-calibration.ts';
 import { calibrationGuideText } from '../src/console/strings-calibration-guide.ts';
+import { PREPARATION_EXAMPLE_URL, PREPARATION_EXAMPLE_CREDIT } from '../src/console/calibration-guide.ts';
 
 const bundle = await build({ entryPoints: [fileURLToPath(new URL('../src/console/observer.ts', import.meta.url))],
   bundle: true, format: 'iife', globalName: 'observerPanel', platform: 'browser', write: false, loader: { '.css': 'empty' } });
@@ -20,7 +21,7 @@ const display = { id: 'fixture', name: 'Fixture display', primary: true, systemN
   bounds: { x: 0, y: 0, width: 2560, height: 1440 }, scaleFactor: 1, rotation: 0 };
 const source = { display, topologyRevision: 'fixture' };
 
-async function panel(t, language = 'zh') {
+async function panel(t, language = 'zh', calibrationStatus = 'ready') {
   const directory = await mkdtemp(join(tmpdir(), 'delta-remote-ui-'));
   const path = join(directory, 'config.json'), cfg = structuredClone(DELTA_DEFAULTS);
   cfg.enabled = true;
@@ -32,9 +33,13 @@ async function panel(t, language = 'zh') {
     observationEnabled: true, viewPermitted: true, corePaused: false, outputAvailable: true }) };
   const frame = { ...source, frameId: 'sample', capturedAt: new Date().toISOString(), mime: 'image/jpeg', width: 64, height: 36,
     transform: { originX: 0, originY: 0, scaleX: 64 / display.bounds.width, scaleY: 36 / display.bounds.height } };
-  const calibrationOperation = async ({ kind }) => kind === 'calibration-source' ? { status: 'source', source }
-    : { status: 'ready', capture: { frame, jpeg: jpeg.encode({ width: frame.width, height: frame.height,
-      data: Buffer.alloc(4 * frame.width * frame.height, 200) }).data } };
+  const operations = [];
+  const calibrationOperation = async ({ kind }) => {
+    operations.push(kind);
+    return kind === 'calibration-source' ? { status: 'source', source }
+      : { status: calibrationStatus, capture: { frame, jpeg: jpeg.encode({ width: frame.width, height: frame.height,
+        data: Buffer.alloc(4 * frame.width * frame.height, 200) }).data } };
+  };
   const assembly = new WorldAssembly({ rootDir: directory, dataDir: directory, config },
     [deltaDefinition({ binding, calibrationOperation })], ['delta']);
   const world = assembly.slot('delta').instance;
@@ -57,32 +62,54 @@ async function panel(t, language = 'zh') {
   await new Promise(resolve => setImmediate(resolve));
   const el = selector => { const found = view.querySelector(selector); assert(found, selector); return found; };
   el('[data-observer-play]').click();
-  return { el, dom, view, cfg: async () => JSON.parse(await readFile(path, 'utf8')).worlds.delta };
+  return { el, dom, view, operations, rpc, cfg: async () => JSON.parse(await readFile(path, 'utf8')).worlds.delta };
 }
 
 for (const language of LANGUAGES) {
-  test('calibration guide renders local diagrams and labeled regions in ' + language, async t => {
+  test('calibration guide renders the published lobby example and labeled regions in ' + language, async t => {
     const p = await panel(t, language), T = calibrationGuideText(language);
     const guide = p.el('.delta-calibration-guide'); guide.open = true;
     assert.equal(guide.querySelector('summary').textContent, T.summary);
-    assert(guide.textContent.includes(T.schematic));
-    assert.equal(guide.querySelectorAll('[role="img"]').length, 2);
+    const images = [...guide.querySelectorAll('img')];
+    assert.equal(images.length, 2);
+    for (const image of images) {
+      assert.equal(image.src, PREPARATION_EXAMPLE_URL);
+      assert.equal(image.alt, T.alt);
+    }
     assert.equal(guide.querySelectorAll('.delta-quick-region').length, 4);
-    assert.equal(guide.querySelector('img, iframe, [src]'), null);
+    assert.equal(guide.querySelector('.delta-calibration-credit').href, PREPARATION_EXAMPLE_CREDIT);
     assert.equal(p.el('[data-observer-play]').getAttribute('aria-label').length > 0, true);
     assert.equal(p.el('[data-quick-setup]').hidden, false);
     assert.equal(p.view.querySelector('[data-identity-action="suggest"]'), null);
   });
 }
 
-async function calibrate(p) {
+async function calibrate(p, expectedStatus = 'saved') {
   p.el('[data-calibration-action="suggest"]').click();
   const deadline = Date.now() + 6500;
-  while (p.el('[data-calibration-status]').dataset.calibrationStatus !== 'saved' && Date.now() < deadline) {
+  while (p.el('[data-calibration-status]').dataset.calibrationStatus !== expectedStatus && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  assert.equal(p.el('[data-calibration-status]').dataset.calibrationStatus, 'saved');
+  assert.equal(p.el('[data-calibration-status]').dataset.calibrationStatus, expectedStatus);
 }
+
+test('failed automatic calibration opens the same screenshot for manual selection and saves it without recapture', async t => {
+  const p = await panel(t, 'zh', 'scene-unrecognized');
+  await calibrate(p, 'scene-unrecognized');
+  const frameId = p.el('.delta-quick-preview img').dataset.frameId;
+  assert.equal((await p.cfg()).detection.calibration, null);
+  p.el('[data-calibration-action="manual"]').click();
+  const image = p.el('.delta-calibration-surface img');
+  const deadline = Date.now() + 1500;
+  while (image.dataset.frameId !== frameId && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(image.dataset.frameId, frameId);
+  assert.equal(image.closest('figure').hidden, false);
+  assert.equal(p.operations.filter(kind => kind === 'calibration-suggest').length, 1);
+  assert.equal(p.operations.filter(kind => kind === 'calibration-preview').length, 0);
+  const roi = { x: .72, y: .06, width: .25, height: .1 };
+  await p.rpc.invoke('observer', 'detectionCalibrate', [frameId, roi]);
+  assert.deepEqual((await p.cfg()).detection.calibration.roi, roi);
+});
 
 test('closing a saved preview leaves persisted calibration intact and restores its guide', async t => {
   const p = await panel(t); await calibrate(p);
