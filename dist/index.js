@@ -3334,6 +3334,7 @@ var PREPARATION_REFERENCE_REGIONS = {
 // src/calibration.ts
 var WIDTH = 2560;
 var HEIGHT = 1440;
+var MAX_VIEWPORT_EDGE_DRIFT = 0.02;
 var normalized2 = (x, y, width, height) => ({
   x: x / WIDTH,
   y: y / HEIGHT,
@@ -3353,29 +3354,49 @@ function sameCalibrationSource(a, b) {
   return a.topologyRevision === b.topologyRevision && sameDeltaDisplay(a.display, b.display);
 }
 var center = (roi) => ({ x: roi.x + roi.width / 2, y: roi.y + roi.height / 2 });
-var containsCenter = (bounds, box) => {
-  const { x, y } = center(box);
-  return x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height;
-};
-function projectedRegions(anchors) {
-  const start = center(anchors.start), end = center(anchors.actions);
-  const scaleX = (end.x - start.x) / ((2195 - 256) / WIDTH);
-  const scaleY = (end.y - start.y) / ((1288 - 74) / HEIGHT);
-  const widthRatio = anchors.start.width / (85 / WIDTH * scaleX);
-  const heightRatio = anchors.start.height / (24 / HEIGHT * scaleY);
-  if (widthRatio < 0.4 || widthRatio > 2.5 || heightRatio < 0.4 || heightRatio > 2.5) return null;
-  const offsetX = start.x - 256 / WIDTH * scaleX, offsetY = start.y - 74 / HEIGHT * scaleY;
+var contains = (bounds, { x, y }) => x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height;
+var containsCenter = (bounds, box) => contains(bounds, center(box));
+function projectAxis(position, length, offset, scale) {
+  const start = offset + position * scale, size = length * scale;
+  const visibleStart = Math.max(0, start), visibleSize = Math.min(1, start + size) - visibleStart;
+  return size > 0 && visibleSize >= size * 0.95 ? { position: visibleStart, length: visibleSize } : null;
+}
+function projectRegions(viewport) {
   function project2(roi2) {
-    const left = offsetX + roi2.x * scaleX, top = offsetY + roi2.y * scaleY;
-    const width = roi2.width * scaleX, height = roi2.height * scaleY;
-    const x = Math.max(0, left), y = Math.max(0, top);
-    const visibleWidth = Math.min(1, left + width) - x, visibleHeight = Math.min(1, top + height) - y;
-    if (!(width > 0 && height > 0 && visibleWidth >= width * 0.95 && visibleHeight >= height * 0.95)) return null;
-    return { x, y, width: visibleWidth, height: visibleHeight };
+    const x = projectAxis(roi2.x, roi2.width, viewport.x, viewport.width);
+    const y = projectAxis(roi2.y, roi2.height, viewport.y, viewport.height);
+    return x && y ? { x: x.position, y: y.position, width: x.length, height: y.length } : null;
   }
   const roi = project2(PREPARATION_REFERENCE_REGIONS.combat.roi), personalFeedbackRoi = project2(PREPARATION_REFERENCE_REGIONS.combat.personalFeedbackRoi);
   const itemsRoi = project2(PREPARATION_REFERENCE_REGIONS.loot.itemsRoi), contextRoi = project2(PREPARATION_REFERENCE_REGIONS.loot.contextRoi);
   return roi && personalFeedbackRoi && itemsRoi && contextRoi ? { combat: { roi, personalFeedbackRoi }, loot: { itemsRoi, contextRoi } } : null;
+}
+function projectedRegions(anchors) {
+  const start = center(anchors.start), end = center(anchors.actions);
+  const scaleX = (end.x - start.x) / ((2195 - 256) / WIDTH);
+  const scaleY = (end.y - start.y) / ((1288 - 74) / HEIGHT);
+  function fitsInk(width, height) {
+    const widthRatio = anchors.start.width / (85 / WIDTH * width);
+    const heightRatio = anchors.start.height / (24 / HEIGHT * height);
+    return widthRatio >= 0.4 && widthRatio <= 2.5 && heightRatio >= 0.4 && heightRatio <= 2.5;
+  }
+  if (!fitsInk(scaleX, scaleY)) return null;
+  const offsetX = start.x - 256 / WIDTH * scaleX, offsetY = start.y - 74 / HEIGHT * scaleY;
+  const viewport = { x: offsetX, y: offsetY, width: scaleX, height: scaleY };
+  const original = projectRegions(viewport);
+  if (original) return original;
+  const rois = [PREPARATION_REFERENCE_REGIONS.combat.roi, PREPARATION_REFERENCE_REGIONS.combat.personalFeedbackRoi, PREPARATION_REFERENCE_REGIONS.loot.itemsRoi, PREPARATION_REFERENCE_REGIONS.loot.contextRoi];
+  for (const [position, length] of [["x", "width"], ["y", "height"]]) {
+    if (rois.every((roi) => projectAxis(roi[position], roi[length], viewport[position], viewport[length]))) continue;
+    const left = viewport[position], right = left + viewport[length];
+    const fittedLeft = Math.max(0, left), fittedRight = Math.min(1, right);
+    if (Math.max(fittedLeft - left, right - fittedRight) > MAX_VIEWPORT_EDGE_DRIFT || fittedRight <= fittedLeft) return null;
+    viewport[position] = fittedLeft;
+    viewport[length] = fittedRight - fittedLeft;
+  }
+  const referencePoint = (x, y) => ({ x: viewport.x + x / WIDTH * viewport.width, y: viewport.y + y / HEIGHT * viewport.height });
+  if (!fitsInk(viewport.width, viewport.height) || !contains(anchors.start, referencePoint(256, 74)) || !contains(anchors.actions, referencePoint(2195, 1288))) return null;
+  return projectRegions(viewport);
 }
 function calibrationRegions(source2, aspectRatio, combat, loot, anchors) {
   let savedCombat = null;

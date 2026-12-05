@@ -33,6 +33,8 @@ Calibration has been replayed on 16:9 and 16:10 imagery. Native 4:3 remains unve
 
 One-click calibration shows a published PC deployment image and credits its source. Reference boxes are drawn on that image. Check the actual regions in the captured preview. The saved marker and preview remain visible; closing the preview retains the saved regions.
 
+When recognized text anchors produce a slightly out-of-bounds estimate, calibration attempts a bounded edge correction and checks that it still agrees with the text positions. Larger overflows and missed text still require manual selection. [Projection validation (Chinese)](documents/testing/calibration-projection.md)
+
 On hosts supporting panel-unmount notifications, leaving the observer panel revokes temporary screen access for Quick setup and retains saved calibration regions. Cleanup uses the host panel-unmount notification API. Version 1.4.1 fixes cleanup requests being cancelled when leaving the page; this candidate retains that fix.
 
 Start and pause observation from the pinned top button. Quick setup and Configuration no longer provide duplicate observation controls.
