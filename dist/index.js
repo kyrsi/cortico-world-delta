@@ -4379,7 +4379,11 @@ var table = {
     host.reconcile();
     return host.state();
   } },
-  calibrationSuggest: { validate: none, handle: (host) => host.calibrationSuggest() },
+  calibrationBegin: { validate: none, handle: (host) => host.beginCalibration() },
+  calibrationSuggest: {
+    validate: (args) => !args.length ? [] : args.length === 1 && typeof args[0] === "string" && !!args[0] ? [args[0]] : null,
+    handle: (host, [attemptId]) => host.calibrationSuggest(attemptId)
+  },
   calibrationAspectRatioConfigure: {
     validate: (args) => args.length === 1 && isGameAspectRatio(args[0]) ? [args[0]] : null,
     handle(host, [ratio]) {
@@ -4809,6 +4813,7 @@ var DeltaWorld = class {
   previewRequests = /* @__PURE__ */ new Map();
   calibrationPreview = null;
   calibrationRequest = null;
+  calibrationPanelAttempt = null;
   calibrationHotkeyLease = null;
   calibrationHotkeyAttempt = null;
   calibrationLastPressMs = -Infinity;
@@ -5335,15 +5340,24 @@ var DeltaWorld = class {
   }
   clearCalibration() {
     this.calibrationPreview = null;
+    this.calibrationPanelAttempt = null;
     this.calibrationRequest?.controller.abort();
     this.clearCalibrationHotkeyAttempt();
+  }
+  dismissCalibration(attemptId) {
+    if (this.calibrationPanelAttempt === attemptId) this.calibrationPanelAttempt = null;
+    if (this.calibrationHotkeyAttempt?.id === attemptId) this.calibrationHotkeyAttempt = null;
+    if (this.calibrationPreview?.attemptId === attemptId) this.calibrationPreview = null;
+    const request = this.calibrationRequest;
+    if (request?.attemptId === attemptId) {
+      this.calibrationRequest = null;
+      request.controller.abort();
+    }
   }
   clearCalibrationHotkeyAttempt() {
     const attempt = this.calibrationHotkeyAttempt;
     if (!attempt) return;
-    this.calibrationHotkeyAttempt = null;
-    if (this.calibrationPreview?.attemptId === attempt.id) this.calibrationPreview = null;
-    if (this.calibrationRequest?.attemptId === attempt.id) this.calibrationRequest.controller.abort();
+    this.dismissCalibration(attempt.id);
   }
   releaseCalibrationHotkey() {
     const lease = this.calibrationHotkeyLease;
@@ -5379,6 +5393,7 @@ var DeltaWorld = class {
     const now = Date.now(), repeated = now - this.calibrationLastPressMs < HOTKEY_REPEAT_MS;
     this.calibrationLastPressMs = now;
     if (repeated || this.calibrationRequest) return;
+    if (this.calibrationPanelAttempt) this.dismissCalibration(this.calibrationPanelAttempt);
     const attempt = { id: randomUUID4(), result: { status: "capturing" }, expiresAtMs: Infinity };
     this.calibrationHotkeyAttempt = attempt;
     const result = await this.calibrationSuggest(attempt.id).catch(() => ({ status: "capture-unavailable" }));
@@ -5417,7 +5432,7 @@ var DeltaWorld = class {
     } catch {
       if (current()) return { status: "capture-unavailable", reason: "worker-exception" };
     } finally {
-      this.calibrationRequest = null;
+      if (this.calibrationRequest?.controller === controller) this.calibrationRequest = null;
     }
     return { status: "capture-unavailable", reason: controller.signal.reason === "id-saved" ? "id-saved" : this.host && !this.calibrationPolicy() ? "permission-revoked" : "cancelled" };
   }
@@ -5456,14 +5471,28 @@ var DeltaWorld = class {
     const cfg = this.options.cfg;
     return JSON.stringify([snapshot, cfg.enabled, cfg.detection.language, cfg.detection.calibration, this.lootConfig().calibration, this.gameAspectRatio()]);
   }
+  beginCalibration() {
+    this.reconcile();
+    if (!this.calibrationPolicy() || this.calibrationRequest) return null;
+    this.clearCalibrationHotkeyAttempt();
+    this.calibrationPreview = null;
+    return this.calibrationPanelAttempt = randomUUID4();
+  }
+  activeCalibrationAttempt(attemptId) {
+    return this.calibrationPanelAttempt === attemptId || this.calibrationHotkeyAttempt?.id === attemptId;
+  }
   async calibrationSuggest(attemptId) {
     this.reconcile();
     const snapshot = this.calibrationPolicy();
     if (!snapshot || this.calibrationRequest) return { status: "capture-unavailable" };
-    if (attemptId === void 0) this.clearCalibrationHotkeyAttempt();
+    if (attemptId !== void 0 && !this.activeCalibrationAttempt(attemptId)) return { status: "capture-unavailable" };
+    if (attemptId === void 0) {
+      this.clearCalibrationHotkeyAttempt();
+      if (this.calibrationPanelAttempt) this.dismissCalibration(this.calibrationPanelAttempt);
+    }
     this.calibrationPreview = null;
     const result = await this.calibrationCapture("calibration-suggest", snapshot, attemptId);
-    if (attemptId !== void 0 && this.calibrationHotkeyAttempt?.id !== attemptId) return { status: "capture-unavailable" };
+    if (attemptId !== void 0 && !this.activeCalibrationAttempt(attemptId)) return { status: "capture-unavailable" };
     if (result.status === "source" || result.status === "identity" || result.status === "manual-preview" || result.status === "capture-unavailable") return { status: "capture-unavailable" };
     const { capture } = result;
     if (!capture) return result.status === "ready" || result.status === "inventory-ready" ? { status: "capture-unavailable" } : { status: result.status };
@@ -5501,7 +5530,7 @@ var DeltaWorld = class {
   validCalibrationPreview(frameId) {
     this.reconcile();
     const preview = this.calibrationPreview;
-    return preview && preview.capture.frame.frameId === frameId && this.calibrationPolicy()?.revision === preview.revision && (!this.frame || sameCalibrationSource(this.frame, preview.capture.frame)) ? preview : null;
+    return preview && preview.capture.frame.frameId === frameId && this.calibrationPolicy()?.revision === preview.revision && (preview.attemptId === void 0 || this.activeCalibrationAttempt(preview.attemptId)) && (!this.frame || sameCalibrationSource(this.frame, preview.capture.frame)) ? preview : null;
   }
   readablePreview(frameId) {
     return this.validPreview(frameId) ?? this.validCalibrationPreview(frameId)?.capture ?? null;
@@ -5584,10 +5613,11 @@ var DeltaWorld = class {
       clearManualPreview: () => {
         this.preview = null;
       },
-      calibrationSuggest: () => this.calibrationSuggest(),
+      beginCalibration: () => this.beginCalibration(),
+      calibrationSuggest: (attemptId) => this.calibrationSuggest(attemptId),
       calibrationApply: (request) => this.calibrationApply(request, errors.invalidRequest, errors.unavailable),
       dismissCalibration: (attemptId) => {
-        if (this.calibrationHotkeyAttempt?.id === attemptId) this.clearCalibrationHotkeyAttempt();
+        this.dismissCalibration(attemptId);
         return this.state();
       },
       detectionPreview: (frameId) => this.detectionPreview(errors.unavailable, frameId),

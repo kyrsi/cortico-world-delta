@@ -15,7 +15,7 @@ import type { ScreenshotMenu } from './screenshot-menu.ts';
 import { calibrationGuide } from './calibration-guide.ts';
 
 type Suggestion = Extract<DeltaCalibrationSuggestion, { status: 'ready' | 'inventory-ready' | 'preparation-only' }>;
-type Failure = Exclude<DeltaCalibrationSuggestion['status'], Suggestion['status']> | 'source-changed' | 'expired' | 'failed';
+type Failure = Exclude<DeltaCalibrationSuggestion['status'], Suggestion['status']> | 'source-changed' | 'expired' | 'failed' | 'cancel-failed';
 type Stage = 'idle' | 'countdown' | 'loading' | Suggestion['status'] | 'saving' | 'saved' | Failure;
 type Hotkey = DeltaState['calibrationHotkey'];
 interface CaptureSource {
@@ -31,6 +31,7 @@ interface QuickCalibrationContext {
   identity: HTMLElement;
   screenshots: ScreenshotMenu;
   suggest(signal: AbortSignal): Promise<DeltaCalibrationSuggestion>;
+  cancelPending(): Promise<void>;
   image(frameId: string, signal: AbortSignal): Promise<Blob>;
   setAspectRatio(ratio: DeltaGameAspectRatio): Promise<void>;
   dismiss(attemptId: string): Promise<void>;
@@ -146,7 +147,7 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
   element.append(area, ctx.identity, savedAreas);
 
   let stage: Stage = 'idle';
-  let allowed = false, blocked = false, ratioBusy = false, expiresAtMs = 0;
+  let allowed = false, blocked = false, ratioBusy = false, cancelling = false, expiresAtMs = 0;
   let previewFrameId: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | null = null;
@@ -161,25 +162,26 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
     'ocr-unavailable': T.ocrUnavailable, 'capture-unavailable': T.captureUnavailable,
     'source-changed': startup.reasons['display-changed'],
     expired: T.expired, failed: T.failed, 'save-failed': T.failed,
+    'cancel-failed': T.cancelFailed,
   };
 
   function canApply(): boolean { return stage === 'ready' || stage === 'inventory-ready'; }
-  function locked(): boolean { return ratioBusy || stage === 'countdown' || stage === 'loading' || canApply() || stage === 'saving'; }
-  function pending(): boolean { return ratioBusy || stage === 'saving' || (stage === 'loading' && !hotkeyAttemptId); }
+  function locked(): boolean { return cancelling || ratioBusy || stage === 'countdown' || stage === 'loading' || canApply() || stage === 'saving'; }
+  function pending(): boolean { return cancelling || ratioBusy || stage === 'saving' || (stage === 'loading' && !hotkeyAttemptId); }
   function updateControls(): void {
     const failed = stage in failures;
     const hasPreview = previewFrameId !== null;
     const label = hasPreview || failed ? T.recapture : T.start;
     if (start.textContent !== label) start.textContent = label;
-    const running = stage === 'countdown' || stage === 'loading' || stage === 'saving';
+    const running = cancelling || stage === 'countdown' || stage === 'loading' || stage === 'saving';
     start.disabled = !allowed || blocked || ratioBusy || running;
     ratio.disabled = !captureSource || blocked || ratioBusy || running;
     preview.hidden = !hasPreview;
     cancel.textContent = stage === 'saved' ? T.closePreview : T.cancel;
     cancel.hidden = !running && !hasPreview;
-    cancel.disabled = stage === 'saving';
+    cancel.disabled = cancelling || stage === 'saving';
     manual.hidden = !failed && stage !== 'preparation-only' && stage !== 'saved';
-    manual.disabled = blocked;
+    manual.disabled = cancelling || blocked;
     enable.hidden = stage !== 'saved';
     guide.hidden = running || hasPreview;
     attempt.hidden = stage === 'idle';
@@ -249,9 +251,19 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
     hotkeyResultHandled = false;
     if (dismiss) void ctx.dismiss(id).catch(() => {});
   }
-  function cancelAttempt(): void {
+  async function cancelAttempt(): Promise<void> {
+    if (cancelling) return;
+    const waitForCancellation = stage === 'loading' && !hotkeyAttemptId;
+    cancelling = waitForCancellation;
     forgetHotkeyAttempt(true);
     finish('idle');
+    if (!waitForCancellation) return;
+    try { await ctx.cancelPending(); }
+    catch { if (!signal.aborted) show('cancel-failed', T.cancelFailed); }
+    finally {
+      cancelling = false;
+      if (!signal.aborted) { updateControls(); ctx.onChange(); }
+    }
   }
   function begin(): void {
     if (start.disabled || signal.aborted) return;

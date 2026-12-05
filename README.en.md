@@ -35,6 +35,8 @@ One-click calibration shows a published PC deployment image and credits its sour
 
 When recognized text anchors produce a slightly out-of-bounds estimate, calibration attempts a bounded edge correction and checks that it still agrees with the text positions. Larger overflows and missed text still require manual selection. [Projection validation (Chinese)](documents/testing/calibration-projection.md)
 
+Cancel during loading stops that calibration attempt and temporarily disables retry until cancellation is confirmed. Saved regions and screen permission remain available for another attempt. A connection error appears if cancellation cannot be confirmed; completed saves are not rolled back. Close preview only closes the preview. [Cancellation validation (Chinese)](documents/testing/calibration-cancellation.md)
+
 On hosts supporting panel-unmount notifications, leaving the observer panel revokes temporary screen access for Quick setup and retains saved calibration regions. Cleanup uses the host panel-unmount notification API. Version 1.4.1 fixes cleanup requests being cancelled when leaving the page; this candidate retains that fix.
 
 Start and pause observation from the pinned top button. Quick setup and Configuration no longer provide duplicate observation controls.

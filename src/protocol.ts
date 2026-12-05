@@ -276,7 +276,8 @@ export interface DeltaPanelMethods {
   simulate: { args: [request: DeltaSimulateRequest]; result: DeltaSimulationReceipt };
   eventImage: { args: [eventId: string, image: 'full' | 'crop']; result: { $binary: { mime: 'image/jpeg'; base64: string } } };
   detectionConfigure: { args: [request: DeltaDetectionConfigureRequest]; result: DeltaState };
-  calibrationSuggest: { args: []; result: DeltaCalibrationSuggestion };
+  calibrationBegin: { args: []; result: string | null };
+  calibrationSuggest: { args: [] | [attemptId: string]; result: DeltaCalibrationSuggestion };
   calibrationAspectRatioConfigure: { args: [ratio: DeltaGameAspectRatio]; result: DeltaState };
   calibrationApply: { args: [request: DeltaCalibrationApplyRequest]; result: DeltaState };
   calibrationDismiss: { args: [attemptId: string]; result: DeltaState };

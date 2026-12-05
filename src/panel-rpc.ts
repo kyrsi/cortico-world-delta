@@ -31,7 +31,8 @@ export interface DeltaPanelHost {
   previewForSave(frameId: unknown): Promise<DeltaCapture | null>;
   calibrationSource(capture: DeltaCapture): { display: DeltaCalibration['display']; topologyRevision: string; gameAspectRatio: DeltaGameAspectRatio };
   clearManualPreview(): void;
-  calibrationSuggest(): Promise<DeltaCalibrationSuggestion>;
+  beginCalibration(): string | null;
+  calibrationSuggest(attemptId?: string): Promise<DeltaCalibrationSuggestion>;
   calibrationApply(request: DeltaCalibrationApplyRequest): Promise<DeltaState>;
   dismissCalibration(attemptId: string): DeltaState;
   detectionPreview(calibrationFrameId?: string): Promise<CuaFrame>;
@@ -174,7 +175,10 @@ const table = {
     host.persist({ detection: { enabled: request.enabled, nickname: request.nickname.trim(), language: request.language } });
     host.reconcile(); return host.state();
   } },
-  calibrationSuggest: { validate: none, handle: (host) => host.calibrationSuggest() },
+  calibrationBegin: { validate: none, handle: (host) => host.beginCalibration() },
+  calibrationSuggest: { validate: (args): [] | [string] | null => !args.length ? []
+    : args.length === 1 && typeof args[0] === 'string' && !!args[0] ? [args[0]] : null,
+    handle: (host, [attemptId]) => host.calibrationSuggest(attemptId) },
   calibrationAspectRatioConfigure: { validate: (args): [DeltaGameAspectRatio] | null => args.length === 1 && isGameAspectRatio(args[0]) ? [args[0]] : null,
     handle(host, [ratio]) { host.persist({ gameAspectRatio: ratio }); return host.state(); } },
   calibrationApply: { validate: (args): [DeltaCalibrationApplyRequest] | null => {

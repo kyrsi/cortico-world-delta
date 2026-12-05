@@ -142,14 +142,36 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     }
     return value.detection.config.nickname;
   }, updateControls, refreshState);
+  let calibrationCancellation: Promise<void> = Promise.resolve();
   const quickCalibration = quickCalibrationView({
     ui, signal, language: ctx.language, panel: sheet.el, identity: identity.element, screenshots,
     suggest: async (previewSignal) => {
       generation++;
-      const result = await ctx.invoke('calibrationSuggest', [], previewSignal);
-      const value = await ctx.invoke('state', [], previewSignal);
-      if (!previewSignal.aborted) render(value);
-      return result;
+      previewSignal.throwIfAborted();
+      // Reserve before starting capture so cancellation can invalidate a request still in transit.
+      const reservation = ctx.invoke('calibrationBegin', []);
+      const cancel = () => {
+        calibrationCancellation = reservation.then(async attemptId => {
+          if (attemptId !== null) await ctx.invoke('calibrationDismiss', [attemptId]);
+        });
+        void calibrationCancellation.catch(() => {});
+      };
+      previewSignal.addEventListener('abort', cancel, { once: true });
+      try {
+        const attemptId = await reservation;
+        previewSignal.throwIfAborted();
+        if (attemptId === null) return { status: 'capture-unavailable' };
+        const result = await ctx.invoke('calibrationSuggest', [attemptId]);
+        previewSignal.throwIfAborted();
+        const value = await ctx.invoke('state', [], previewSignal);
+        if (!previewSignal.aborted) render(value);
+        return result;
+      } finally { previewSignal.removeEventListener('abort', cancel); }
+    },
+    cancelPending: async () => {
+      const pending = calibrationCancellation;
+      try { await pending; }
+      finally { if (calibrationCancellation === pending) calibrationCancellation = Promise.resolve(); }
     },
     image: (frameId, previewSignal) => ctx.invokePreviewBinary(frameId, previewSignal),
     dismiss: async (attemptId) => { await invoke('calibrationDismiss', attemptId); },
