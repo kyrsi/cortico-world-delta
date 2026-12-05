@@ -416,8 +416,13 @@ test('standalone play with complete settings grants the selected display before 
   assert.equal(p.el('[data-capture-pause]').textContent, captureText('zh').pauseCapture);
   assert.equal(p.requests.includes('startStandalone') || p.requests.includes('prepareCalibration'), false);
   await p.click(play);
-  await waitUntil(() => p.el(play).dataset.mode === 'start');
+  await waitUntil(() => p.el(play).dataset.mode === 'setup');
   assert.equal(p.el(overall).dataset.observerOverall, 'paused');
+  state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, false);
+  assert.equal(state.worker.pid, null);
+  assert.equal(p.el('[data-source-grant]').closest('[hidden]'), null);
+  assert.equal(p.el('[data-source-grant]').disabled, false);
 });
 test('the status arrow opens quick setup at the first missing field', async t => {
   const p = await panel(t, { detection: { nickname: 'FixturePlayer', calibration: combatArea }, loot: { enabled: false } });

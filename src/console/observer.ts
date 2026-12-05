@@ -11,7 +11,7 @@ import { startupText } from './strings-startup.ts';
 import { companionText } from './strings-companion.ts';
 import { dashboardText } from './strings-dashboard.ts';
 import { captureText } from './strings-capture.ts';
-import { captureSourcePicker } from './capture-source.ts';
+import { captureSourcePicker, standaloneReadAccess } from './capture-source.ts';
 import { quickCalibrationView } from './quick-calibration.ts';
 import { savedCalibrationState, savedCalibrationView } from './saved-calibration.ts';
 import { savedCalibrationText } from './strings-saved-calibration.ts';
@@ -774,8 +774,8 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     const captureIssue = state?.startBlockedReason ?? state?.reason;
     const standalone = state?.captureMode === 'standalone';
     const selected = picker.display();
-    const captureAllowed = active && !!state?.bound && (standalone ? !!selected && (state.standaloneGranted
-      ? selected === state.configuredDisplayId : selected === state.calibrationDisplayId)
+    const access = standaloneReadAccess(state, selected);
+    const captureAllowed = active && !!state?.bound && (standalone ? access.calibration
       : captureIssue !== 'view-disabled' && captureIssue !== 'observation-disabled' && captureIssue !== 'view-permission');
     const calibrationDisplay = state?.calibrationDisplayId || state?.configuredDisplayId || '';
     const identitySource = captureAllowed && state ? JSON.stringify([state.captureMode, calibrationDisplay, state.startupCheck.source?.topologyRevision]) : null;
@@ -818,17 +818,18 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     const pausing = !!state?.actions.pause && !state.actions.start;
     const incomplete = !!state && (setupIssues(state, picker.displayInfo()).length > 0 || (!setup.element.hidden && setup.pending()));
     const mayConfigure = !!state && setupIssues(state).length > 0;
-    const hasPermission = standalone && !!state?.standaloneGranted && !!selected && selected === state.configuredDisplayId;
-    if (state) updatePlaybackStatus(state, setupIssues(state, picker.displayInfo()).length > 0);
+    const hasPermission = access.observation;
+    if (state) updatePlaybackStatus(state, setupIssues(state, picker.displayInfo()).length > 0, captureAllowed, hasPermission);
     const needsScreen = status.dataset.observerOverall === 'permission';
-    const mode = pausing ? 'pause' : incomplete || needsScreen ? 'setup' : 'start';
-    if (play.dataset.mode !== mode) {
-      play.dataset.mode = mode;
-      playLabel.textContent = playCaption.textContent = pausing ? S.pause : S.start;
-      const attention = incomplete ? V.incomplete : needsScreen ? V.needsScreen : '';
-      play.setAttribute('aria-label', pausing ? S.pause : attention ? `${S.start} · ${attention}` : S.start);
-      play.title = play.getAttribute('aria-label')!;
-    }
+    const needsObservationAccess = standalone && !hasPermission;
+    const mode = pausing ? 'pause' : incomplete || needsScreen || needsObservationAccess ? 'setup' : 'start';
+    play.dataset.mode = mode;
+    setText(playLabel, pausing ? S.pause : S.start);
+    setText(playCaption, pausing ? S.pause : S.start);
+    const attention = needsScreen ? V.needsScreen : incomplete ? V.incomplete : needsObservationAccess ? captureLabels.grant : '';
+    const playTitle = pausing ? S.pause : attention ? `${S.start} · ${attention}` : S.start;
+    if (play.getAttribute('aria-label') !== playTitle) play.setAttribute('aria-label', playTitle);
+    if (play.title !== playTitle) play.title = playTitle;
     play.disabled = (pausing ? busy || savedCalibration.pending() : locked) || !active || state?.captureMode === 'unsupported'
       || (!pausing && !state?.actions.start && (standalone ? hasPermission && !incomplete : !mayConfigure));
     configureSetup.disabled = statusJump.disabled = !active || locked;
@@ -841,10 +842,11 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     for (const slot of imageSlots) slot.button.disabled = locked || slot.busy || !active || state?.phase !== 'running' || !event
       || event.status === 'dropped' || event.generation !== state.generation || Date.parse(event.validUntil) <= Date.now();
   }
-  function updatePlaybackStatus(value: DeltaState, incomplete: boolean) {
+  function updatePlaybackStatus(value: DeltaState, incomplete: boolean, canRead: boolean, canObserve: boolean) {
     const cause = value.reason && !['stopped', 'paused'].includes(value.reason) ? value.reason : value.startBlockedReason;
     const permission = cause === 'view-permission';
-    const detail = cause && cause !== 'unbound' ? S.reasons[cause] : '';
+    const standalone = value.captureMode === 'standalone';
+    const detail = cause && cause !== 'unbound' && !(standalone && permission) ? S.reasons[cause] : '';
     let code: string, title: string, hint = detail;
     if (value.phase === 'error') { code = 'error'; title = S.phases.error; }
     else if (value.phase === 'unbound' || value.captureMode === 'unsupported') {
@@ -853,7 +855,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       code = 'blocked'; title = S.phases.blocked;
     } else if (value.intent === 'paused' && value.phase === 'stopped') {
       code = 'paused'; title = S.reasons.paused;
-    } else if (permission || (value.captureMode === 'standalone' && !value.standaloneGranted)) {
+    } else if (standalone ? !canRead : permission) {
       code = 'permission'; title = V.needsScreen;
       if (incomplete) hint = V.incomplete;
       else if (value.captureMode === 'standalone') hint = '';
@@ -861,14 +863,15 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       code = value.phase; title = S.phases[value.phase];
       if (incomplete) hint = V.incomplete;
     } else if (incomplete) { code = 'setup'; title = V.incomplete; }
+    else if (standalone && !canObserve) { code = 'calibration'; title = V.canCalibrate; hint = captureLabels.calibrationReady; }
     else if (value.actions.start) { code = 'ready'; title = V.canObserve; }
     else { code = 'blocked'; title = S.phases.blocked; }
     setText(status, title);
     status.dataset.observerOverall = code;
     status.dataset.phase = value.phase;
     setText(reason, hint);
-    statusJump.hidden = !(code === 'setup' || (code === 'permission' && (incomplete || value.captureMode === 'standalone')));
-    const jumpLabel = incomplete ? Q.fix : captureLabels.choose;
+    statusJump.hidden = !(code === 'setup' || code === 'calibration' || (code === 'permission' && (incomplete || standalone)));
+    const jumpLabel = incomplete ? Q.fix : code === 'calibration' ? captureLabels.grant : captureLabels.choose;
     if (statusJump.title !== jumpLabel) { statusJump.title = jumpLabel; statusJump.setAttribute('aria-label', jumpLabel); }
   }
   function render(value: DeltaState): void {

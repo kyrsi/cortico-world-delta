@@ -13,6 +13,7 @@ import { WorldAssembly } from 'cortico/world.ts';
 import { deltaDefinition, DELTA_DEFAULTS } from '../src/index.ts';
 import { observerText } from '../src/console/strings.ts';
 import { captureText } from '../src/console/strings-capture.ts';
+import { dashboardText } from '../src/console/strings-dashboard.ts';
 import { displays } from './fixtures/dual-display-source.mjs';
 
 const browser = await build({
@@ -25,6 +26,7 @@ const selectedDisplay = displays[1];
 const grantSelector = '[data-source-grant]', authorizedSelector = '[data-source-authorized]';
 const suggestSelector = '[data-calibration-action="suggest"]', playSelector = '[data-observer-play]';
 const sourceSelector = '.delta-screen-permission select';
+const overallSelector = '[data-observer-overall]';
 const visible = element => element.closest('[hidden]') === null;
 
 async function until(predicate, message, timeout = 6000) {
@@ -297,4 +299,85 @@ test('a pending new screen grant cannot replace access after observation starts'
   assert.equal(state.intent, 'running'); assert.equal(state.standaloneGranted, true);
   assert.equal(state.configuredDisplayId, selectedDisplay.id);
   assert.equal(state.source.id, selectedDisplay.id);
+});
+
+test('top status replaces the screen requirement with setup after reading becomes available', async t => {
+  const p = await fixture(t), text = dashboardText('zh');
+  assert.equal(p.el(overallSelector).dataset.observerOverall, 'permission');
+  assert.equal(p.el(overallSelector).textContent, text.needsScreen);
+  p.el(grantSelector).click();
+  await until(() => p.world.state().standaloneGranted && visible(p.el(authorizedSelector)), 'Reading permission did not reach the panel');
+  assert.equal(p.el(overallSelector).dataset.observerOverall, 'setup');
+  assert.equal(p.el(overallSelector).textContent, text.incomplete);
+  assert.equal(p.el(suggestSelector).disabled, false);
+  assert.equal(p.world.state().intent, 'stopped');
+  assert.equal(p.world.state().worker.captures, 0);
+});
+
+test('top status follows the selected screen and restores readiness when returning to the readable screen', async t => {
+  const p = await fixture(t, { ready: true }), text = dashboardText('zh');
+  assert.equal(p.el(overallSelector).dataset.observerOverall, 'permission');
+  p.el(grantSelector).click();
+  await until(() => p.world.state().standaloneGranted && visible(p.el(authorizedSelector)), 'Reading permission did not reach the panel');
+  assert.equal(p.el(overallSelector).dataset.observerOverall, 'ready');
+  assert.equal(p.el(overallSelector).textContent, text.canObserve);
+  p.choose(displays[0].id);
+  assert.equal(p.el(suggestSelector).disabled, true);
+  assert.equal(p.el(overallSelector).dataset.observerOverall, 'permission');
+  assert.equal(p.el(overallSelector).textContent, text.needsScreen);
+  p.choose(selectedDisplay.id);
+  assert.equal(p.el(overallSelector).dataset.observerOverall, 'ready');
+  assert.equal(p.el(overallSelector).textContent, text.canObserve);
+  assert.equal(p.el(suggestSelector).disabled, false);
+  assert.equal(p.world.state().configuredDisplayId, selectedDisplay.id);
+  assert.equal(p.world.state().intent, 'stopped');
+});
+
+test('top status does not request reading again when temporary same-screen reading already permits calibration', async t => {
+  const p = await fixture(t, { initial: 'temporary' });
+  assert.equal(p.world.state().standaloneGranted, false);
+  assert.equal(p.world.state().calibrationDisplayId, selectedDisplay.id);
+  assert.equal(p.el(suggestSelector).disabled, false);
+  assert.equal(p.el(overallSelector).dataset.observerOverall, 'setup');
+  assert.equal(p.el(overallSelector).textContent, dashboardText('zh').incomplete);
+  assert.equal(p.world.state().intent, 'stopped');
+  assert.equal(p.world.state().worker.pid, null);
+});
+
+test('top status offers calibration for temporary reading with complete settings until explicit session reading', async t => {
+  const p = await fixture(t, { initial: 'temporary', ready: true }), text = dashboardText('zh');
+  assert.equal(p.el(overallSelector).dataset.observerOverall, 'calibration');
+  assert.equal(p.el(overallSelector).textContent, text.canCalibrate);
+  assert.equal(p.el(suggestSelector).disabled, false);
+  assert.equal(visible(p.el(grantSelector)), false);
+  assert.equal(p.el(playSelector).disabled, false);
+  p.el(playSelector).click();
+  assert.equal(visible(p.el(grantSelector)), true, 'Starting from temporary reading must expose the explicit screen-reading action');
+  assert.equal(p.world.state().standaloneGranted, false);
+  assert.equal(p.world.state().calibrationDisplayId, selectedDisplay.id);
+  assert.equal(p.methods.some(entry => ['start', 'grantStandalone', 'startStandalone'].includes(entry.method)), false);
+  p.el(grantSelector).click();
+  await until(() => p.world.state().standaloneGranted && visible(p.el(authorizedSelector)), 'Explicit session reading did not reach the panel');
+  assert.equal(p.el(overallSelector).dataset.observerOverall, 'ready');
+  assert.equal(p.el(overallSelector).textContent, text.canObserve);
+  assert.equal(p.world.state().intent, 'stopped');
+  assert.equal(p.world.state().worker.pid, null);
+  assert.equal(p.world.state().worker.captures, 0);
+  assert.deepEqual(p.errors, []);
+});
+
+test('top button accessibility text refreshes when reading changes to setup without changing its mode', async t => {
+  const p = await fixture(t, { ready: true }), text = dashboardText('zh');
+  p.choose(displays[0].id);
+  assert.equal(p.el(playSelector).dataset.mode, 'setup');
+  assert.ok(p.el(playSelector).title.includes(text.needsScreen));
+  p.el(grantSelector).click();
+  await until(() => p.world.state().configuredDisplayId === displays[0].id && visible(p.el(authorizedSelector)), 'The newly selected screen did not become readable');
+  assert.equal(p.el(overallSelector).dataset.observerOverall, 'setup');
+  assert.equal(p.el(playSelector).dataset.mode, 'setup');
+  const label = `${observerText('zh').start} · ${text.incomplete}`;
+  assert.equal(p.el(playSelector).getAttribute('aria-label'), label);
+  assert.equal(p.el(playSelector).title, label);
+  assert.equal(p.el(suggestSelector).disabled, false);
+  assert.equal(p.world.state().intent, 'stopped');
 });

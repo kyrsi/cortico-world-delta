@@ -4,6 +4,13 @@ import type { ObserverViewContext } from './observer.ts';
 import { captureText } from './strings-capture.ts';
 import { calibrationText } from './strings-calibration.ts';
 
+export function standaloneReadAccess(state: DeltaState | null, displayId: string) {
+  const observation = state?.captureMode === 'standalone' && !!displayId
+    && !!state.standaloneGranted && state.configuredDisplayId === displayId;
+  const calibration = observation || (state?.captureMode === 'standalone' && !!displayId && state.calibrationDisplayId === displayId);
+  return { observation, calibration };
+}
+
 export function captureSourcePicker(
   ctx: ObserverViewContext, label: (display: CuaDisplay) => string,
   authorize: (displayId: string) => void,
@@ -42,12 +49,12 @@ export function captureSourcePicker(
   let mode: 'closed' | 'calibration' | 'observe' = 'closed';
 
   function sync(): void {
-    const granted = !!state?.standaloneGranted && !!select.value && state.configuredDisplayId === select.value;
+    const access = standaloneReadAccess(state, select.value), granted = access.observation;
     const observing = state?.intent === 'running';
     select.disabled = loading || locked || observing || select.options.length <= 1;
     refresh.disabled = loading || locked || observing;
     const calibration = mode === 'calibration';
-    const calibrationGranted = calibration && (granted || !!state?.calibrationDisplayId && state.calibrationDisplayId === select.value);
+    const calibrationGranted = calibration && access.calibration;
     authorized.hidden = !granted && !calibrationGranted;
     const authorization = granted ? T.authorized : T.calibrationReady;
     if (authorized.textContent !== authorization) authorized.textContent = authorization;

@@ -98,7 +98,7 @@
   --delta-face-fill: color-mix(in srgb, var(--danger, #b45950) 12%, var(--delta-surface));
   --delta-face-ink: var(--danger, #b45950);
 }
-.delta-playback-bar .delta-status:is([data-observer-overall='setup'], [data-observer-overall='permission']) {
+.delta-playback-bar .delta-status:is([data-observer-overall='setup'], [data-observer-overall='permission'], [data-observer-overall='calibration']) {
   --delta-face-fill: color-mix(in srgb, var(--warn, #96743b) 16%, var(--delta-surface));
   --delta-face-ink: var(--warn, #96743b);
 }

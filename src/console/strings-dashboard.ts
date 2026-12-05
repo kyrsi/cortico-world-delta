@@ -2,7 +2,7 @@ import type { Language } from 'cortico/core/language.ts';
 
 const en = {
   readiness: 'Recognition status', settings: 'Observation settings', calibration: 'Manual area calibration',
-  canObserve: 'Ready to start', needsScreen: 'Screen permission required',
+  canObserve: 'Ready to start', canCalibrate: 'Ready to calibrate', needsScreen: 'Screen access required',
   watchCombat: 'Watching for kills and knockdowns', watchLoot: 'Watching for red-tier items',
   combat: 'Combat recognition', loot: 'Red-tier item recognition', incomplete: 'Setup required',
   configureCombat: 'Configure combat', configureLoot: 'Configure red-tier items',
@@ -15,7 +15,7 @@ const TEXT: Record<Language, typeof en> = {
   en,
   zh: {
     readiness: '识别状态', settings: '观察配置', calibration: '手动校准区域',
-    canObserve: '可开始观察', needsScreen: '需要屏幕授权',
+    canObserve: '可开始观察', canCalibrate: '可校准', needsScreen: '需要读取屏幕',
     watchCombat: '监测击杀与击倒', watchLoot: '监测红色物品',
     combat: '战斗识别', loot: '出红识别', incomplete: '待补充配置',
     configureCombat: '配置战斗识别', configureLoot: '配置出红识别',
@@ -25,7 +25,7 @@ const TEXT: Record<Language, typeof en> = {
   },
   'zh-Hant': {
     readiness: '辨識狀態', settings: '觀察配置', calibration: '手動校準區域',
-    canObserve: '可開始觀察', needsScreen: '需要螢幕授權',
+    canObserve: '可開始觀察', canCalibrate: '可校準', needsScreen: '需要讀取螢幕',
     watchCombat: '監測擊殺與擊倒', watchLoot: '監測紅色物品',
     combat: '戰鬥辨識', loot: '紅色品質物品辨識', incomplete: '待補充配置',
     configureCombat: '配置戰鬥辨識', configureLoot: '配置物品辨識',
@@ -35,7 +35,7 @@ const TEXT: Record<Language, typeof en> = {
   },
   ja: {
     readiness: '認識状況', settings: '観察設定', calibration: '範囲の手動調整',
-    canObserve: '観察を開始できます', needsScreen: '画面の読み取り許可が必要',
+    canObserve: '観察を開始できます', canCalibrate: '調整できます', needsScreen: '画面の読み取りが必要',
     watchCombat: 'キルとダウンを監視中', watchLoot: '赤品質アイテムを監視中',
     combat: '戦闘の認識', loot: '赤品質アイテムの認識', incomplete: '設定が必要',
     configureCombat: '戦闘の認識を設定', configureLoot: '赤品質アイテムの認識を設定',
@@ -45,7 +45,7 @@ const TEXT: Record<Language, typeof en> = {
   },
   ko: {
     readiness: '인식 상태', settings: '관찰 설정', calibration: '영역 수동 보정',
-    canObserve: '관찰 시작 가능', needsScreen: '화면 읽기 권한 필요',
+    canObserve: '관찰 시작 가능', canCalibrate: '보정 가능', needsScreen: '화면 읽기 필요',
     watchCombat: '처치 및 쓰러뜨림 감지 중', watchLoot: '빨간 등급 아이템 감지 중',
     combat: '전투 인식', loot: '빨간 등급 아이템 인식', incomplete: '설정 필요',
     configureCombat: '전투 인식 설정', configureLoot: '빨간 등급 아이템 설정',
@@ -55,7 +55,7 @@ const TEXT: Record<Language, typeof en> = {
   },
   fr: {
     readiness: 'État de la détection', settings: 'Réglages de l’observation', calibration: 'Calibrage manuel des zones',
-    canObserve: 'Prêt à observer', needsScreen: 'Autorisation de capture requise',
+    canObserve: 'Prêt à observer', canCalibrate: 'Prêt à calibrer', needsScreen: 'Lecture de l’écran requise',
     watchCombat: 'Détection des éliminations et mises à terre', watchLoot: 'Détection des objets rouges',
     combat: 'Reconnaissance des combats', loot: 'Reconnaissance des objets de qualité rouge', incomplete: 'Configuration requise',
     configureCombat: 'Configurer les combats', configureLoot: 'Configurer les objets rouges',
@@ -65,7 +65,7 @@ const TEXT: Record<Language, typeof en> = {
   },
   de: {
     readiness: 'Erkennungsstatus', settings: 'Beobachtungseinstellungen', calibration: 'Bereiche manuell kalibrieren',
-    canObserve: 'Beobachtung startbereit', needsScreen: 'Bildschirmfreigabe erforderlich',
+    canObserve: 'Beobachtung startbereit', canCalibrate: 'Kalibrierung bereit', needsScreen: 'Bildschirmzugriff erforderlich',
     watchCombat: 'Abschüsse und Niederschläge werden erkannt', watchLoot: 'Rote Gegenstände werden erkannt',
     combat: 'Kampferkennung', loot: 'Erkennung von Gegenständen roter Qualität', incomplete: 'Einrichtung erforderlich',
     configureCombat: 'Kampferkennung einrichten', configureLoot: 'Rote Gegenstände einrichten',
@@ -75,7 +75,7 @@ const TEXT: Record<Language, typeof en> = {
   },
   'es-419': {
     readiness: 'Estado de detección', settings: 'Configuración de la observación', calibration: 'Calibración manual de áreas',
-    canObserve: 'Listo para observar', needsScreen: 'Se requiere permiso de captura',
+    canObserve: 'Listo para observar', canCalibrate: 'Listo para calibrar', needsScreen: 'Se requiere leer la pantalla',
     watchCombat: 'Buscando bajas y derribos', watchLoot: 'Buscando objetos rojos',
     combat: 'Reconocimiento de combate', loot: 'Reconocimiento de objetos de calidad roja', incomplete: 'Falta configurar',
     configureCombat: 'Configurar combate', configureLoot: 'Configurar objetos rojos',
@@ -85,7 +85,7 @@ const TEXT: Record<Language, typeof en> = {
   },
   'pt-BR': {
     readiness: 'Estado da detecção', settings: 'Configurações da observação', calibration: 'Calibração manual das áreas',
-    canObserve: 'Pronto para observar', needsScreen: 'Permissão de captura necessária',
+    canObserve: 'Pronto para observar', canCalibrate: 'Pronto para calibrar', needsScreen: 'Leitura da tela necessária',
     watchCombat: 'Monitorando eliminações e derrubadas', watchLoot: 'Monitorando itens vermelhos',
     combat: 'Reconhecimento de combate', loot: 'Reconhecimento de itens de qualidade vermelha', incomplete: 'Configuração necessária',
     configureCombat: 'Configurar combate', configureLoot: 'Configurar itens vermelhos',
@@ -95,7 +95,7 @@ const TEXT: Record<Language, typeof en> = {
   },
   it: {
     readiness: 'Stato del rilevamento', settings: 'Impostazioni dell’osservazione', calibration: 'Calibrazione manuale delle aree',
-    canObserve: 'Osservazione pronta', needsScreen: 'Permesso di cattura richiesto',
+    canObserve: 'Osservazione pronta', canCalibrate: 'Calibrazione pronta', needsScreen: 'Lettura dello schermo necessaria',
     watchCombat: 'Rilevamento di eliminazioni e atterramenti', watchLoot: 'Rilevamento degli oggetti rossi',
     combat: 'Riconoscimento del combattimento', loot: 'Riconoscimento degli oggetti di qualità rossa', incomplete: 'Configurazione necessaria',
     configureCombat: 'Configura il combattimento', configureLoot: 'Configura gli oggetti rossi',
@@ -105,7 +105,7 @@ const TEXT: Record<Language, typeof en> = {
   },
   ru: {
     readiness: 'Состояние распознавания', settings: 'Настройки наблюдения', calibration: 'Ручная калибровка областей',
-    canObserve: 'Можно начать наблюдение', needsScreen: 'Требуется разрешение на захват экрана',
+    canObserve: 'Можно начать наблюдение', canCalibrate: 'Можно выполнить калибровку', needsScreen: 'Требуется чтение экрана',
     watchCombat: 'Отслеживание убийств и нокдаунов', watchLoot: 'Поиск красных предметов',
     combat: 'Распознавание боя', loot: 'Распознавание предметов красного качества', incomplete: 'Требуется настройка',
     configureCombat: 'Настроить распознавание боя', configureLoot: 'Настроить распознавание красных предметов',
