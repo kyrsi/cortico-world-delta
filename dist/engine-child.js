@@ -2481,7 +2481,7 @@ async function createOcr(language) {
   };
   let ready;
   try {
-    ready = await response(8e3);
+    ready = await response(2e4);
   } catch (error) {
     await close();
     throw error;
@@ -3774,12 +3774,50 @@ function calibrationViewports(frame, aspectRatio) {
   return [hintedViewport(frame, aspectRatio), letterboxedViewport(frame), { x: 0, y: 0, width: frame.width, height: frame.height }];
 }
 
+// src/preparation-text.ts
+var targets = { start: "\u5F00\u59CB\u6E38\u620F", solo: "\u884C\u524D\u5907\u6218" };
+function orderedMatches(text, target) {
+  let previous = new Uint8Array(target.length + 1);
+  for (const character of text) {
+    const next = new Uint8Array(target.length + 1);
+    for (let i = 0; i < target.length; i++) next[i + 1] = character === target[i] ? previous[i] + 1 : Math.max(previous[i + 1], next[i]);
+    previous = next;
+  }
+  return previous[target.length];
+}
+function preparationTextCandidates(line) {
+  const result = [];
+  for (let first = 0; first < line.words.length; first++) {
+    let text = "", box = line.words[first].box;
+    for (let last = first; last < Math.min(first + 5, line.words.length); last++) {
+      const word = line.words[last];
+      const preceding = line.words[last - 1];
+      if (last > first && word.box.x - preceding.box.x - preceding.box.width > Math.max(word.box.height, preceding.box.height) * 1.5) break;
+      text += word.text.normalize("NFKC").replace(/\s+/gu, "");
+      if (text.length > 5) break;
+      box = unionRect(box, word.box);
+      if (!/^[\p{Script=Han}]{2,5}$/u.test(text)) continue;
+      const previous = line.words[first - 1], next = line.words[last + 1];
+      if (previous && /[\p{L}\p{N}]$/u.test(previous.text.trim()) && box.x - previous.box.x - previous.box.width < box.height * 0.6) continue;
+      if (next && /^[\p{L}\p{N}]/u.test(next.text.trim()) && next.box.x - box.x - box.width < box.height * 0.6) continue;
+      for (const label of ["start", "solo"]) {
+        const matched = orderedMatches(text, targets[label]);
+        if (matched >= 2) result.push({ label, text, matched, box });
+      }
+    }
+  }
+  return result;
+}
+function confirmedPreparationText(candidate) {
+  return candidate.matched >= 3 && candidate.text.length <= 4;
+}
+
 // src/calibration-anchors.ts
 var labels = {
   start: /^[开犴]始游戏$/u,
   gear: /^配装$/u,
   deploy: /^出发$/u,
-  squad: /^出发[[(]?[1-3彐]\/([3彐引])[\])]?$/u,
+  squad: /^出发[[(]?[1-3彐]\/([23彐引])[\])]?$/u,
   solo: /^行前备战$/u,
   mode: /^端游对局[一、]?$/u,
   matching: /^(匹配成功|正在匹配|正在搜索对局)$/u,
@@ -3926,20 +3964,64 @@ async function detectCalibrationAnchors(frame, aspectRatio, ocr2) {
   const areas = calibrationViewports(frame, aspectRatio);
   const whole = areas[2];
   const scanned = /* @__PURE__ */ new Set(), anchors = [];
+  const candidates = [];
+  const refined = [];
   const measured = /* @__PURE__ */ new Map();
-  async function scan(box, enlarge = false, maxScale = 2.4) {
+  const searchAreas = areas.flatMap((area) => [
+    { label: "start", box: project(area, { x: 0, y: 0, width: 1 / 3, height: 1 / 3 }) },
+    { label: "solo", box: project(area, { x: 2 / 3, y: 2 / 3, width: 1 / 3, height: 1 / 3 }) }
+  ]);
+  function inSearchArea(candidate) {
+    const x = candidate.box.x + candidate.box.width / 2, y = candidate.box.y + candidate.box.height / 2;
+    return searchAreas.some((area) => area.label === candidate.label && x >= area.box.x && x <= area.box.x + area.box.width && y >= area.box.y && y <= area.box.y + area.box.height);
+  }
+  function sameCandidate(a, b) {
+    return a.label === b.label && Math.abs(a.box.x + a.box.width / 2 - b.box.x - b.box.width / 2) <= Math.max(a.box.width, b.box.width) / 2 && Math.abs(a.box.y + a.box.height / 2 - b.box.y - b.box.height / 2) <= Math.max(a.box.height, b.box.height);
+  }
+  async function scan(box, enlarge = false, maxScale = 2.4, collectCandidates = true) {
     const key = [box.x, box.y, box.width, box.height, enlarge, maxScale].join("/");
-    if (scanned.has(key) || box.width < 2 || box.height < 2) return;
+    if (scanned.has(key) || box.width < 2 || box.height < 2) return [];
     scanned.add(key);
     const raster = scanRaster(frame, box, enlarge, maxScale);
     const layout = await ocr2.recognizeLayout({ ...frame, ...raster });
-    if (layout.truncated) return;
-    for (const line of layout.lines) for (const hit of lineAnchors(line)) {
-      const p = hit.box;
+    if (layout.truncated) return [];
+    function sourceBox2(p) {
       const x = box.x + Math.round(p.x * box.width / raster.width), y = box.y + Math.round(p.y * box.height / raster.height);
       const right = box.x + Math.round((p.x + p.width) * box.width / raster.width);
       const bottom = box.y + Math.round((p.y + p.height) * box.height / raster.height);
-      if (right > x && bottom > y) anchors.push({ label: hit.label, box: { x, y, width: right - x, height: bottom - y } });
+      return { x, y, width: right - x, height: bottom - y };
+    }
+    for (const line of layout.lines) for (const hit of lineAnchors(line)) {
+      const measured2 = sourceBox2(hit.box);
+      if (measured2.width > 0 && measured2.height > 0) anchors.push({ label: hit.label, box: measured2 });
+    }
+    const found2 = layout.lines.flatMap(preparationTextCandidates).map((candidate) => ({ ...candidate, box: sourceBox2(candidate.box) })).filter((candidate) => candidate.box.width > 0 && candidate.box.height > 0 && inSearchArea(candidate));
+    if (collectCandidates) candidates.push(...found2);
+    return found2;
+  }
+  async function refinePreparation() {
+    candidates.sort((a, b) => b.matched - a.matched);
+    for (const candidate of candidates) {
+      if (anchors.some((anchor) => anchor.label === candidate.label) || refined.some((prior) => prior.matched >= candidate.matched && sameCandidate(prior, candidate))) continue;
+      refined.push(candidate);
+      const p = candidate.box, pad = Math.max(4, Math.ceil(p.height));
+      const x = Math.max(0, p.x - pad), y = Math.max(0, p.y - pad);
+      const box = {
+        x,
+        y,
+        width: Math.min(frame.width, p.x + p.width + pad) - x,
+        height: Math.min(frame.height, p.y + p.height + pad) - y
+      };
+      const scale = Math.min(4, Math.max(1, 40 / p.height));
+      for (const [enlarge, maxScale] of [[false, scale], [true, 2], [false, 1]]) {
+        const reread = await scan(box, enlarge, maxScale, false);
+        const confirmed = reread.find((value) => sameCandidate(value, candidate) && confirmedPreparationText(value));
+        if (confirmed) {
+          anchors.push({ label: confirmed.label, box: confirmed.box });
+          break;
+        }
+        if (anchors.some((anchor) => anchor.label === candidate.label)) break;
+      }
     }
   }
   function inventory() {
@@ -3956,12 +4038,15 @@ async function detectCalibrationAnchors(frame, aspectRatio, ocr2) {
     return chosen && { scene: "inventory", loot: { contextRoi: relative(chosen.title, frame), itemsRoi: relative(chosen.items, frame) } };
   }
   for (const area of areas) {
+    await scan(project(area, { x: 0, y: 0, width: 1 / 3, height: 1 / 3 }));
+    await scan(project(area, { x: 2 / 3, y: 2 / 3, width: 1 / 3, height: 1 / 3 }));
     await scan(project(area, { x: 0.24, y: 0.49, width: 0.42, height: 0.43 }));
     const loot = inventory();
     if (loot) return loot;
     await scan(project(area, PREPARATION_ROIS.start), true);
     await scan(project(area, PREPARATION_ROIS.actions), true);
     if (anchors.some(({ label }) => label === "deploy") && !anchors.some(({ label }) => label === "squad")) await scan(project(area, SOLO_PREPARATION_MODE_ROI), true);
+    await refinePreparation();
     const ready = preparation(frame, anchors);
     if (ready) return ready;
   }
@@ -3971,15 +4056,18 @@ async function detectCalibrationAnchors(frame, aspectRatio, ocr2) {
   for (const y of [0, 0.41]) for (const x of [0, 0.41]) {
     await scan(project(whole, { x, y, width: 0.59, height: 0.59 }));
   }
+  await refinePreparation();
   const found = inventory() ?? preparation(frame, anchors);
   if (found || anchors.some(({ label }) => label === "matching")) return found;
   if (anchors.some(({ label }) => label === "gear" || label === "squad" || label === "solo") && !anchors.some(({ label }) => label === "start")) {
     await scan(project(whole, { x: 0, y: 0, width: 0.58, height: 0.58 }), false, 1);
+    await refinePreparation();
     const ready = preparation(frame, anchors);
     if (ready) return ready;
   }
   for (const box of preparationFocus(frame, anchors)) {
     await scan(box, true);
+    await refinePreparation();
     const ready = preparation(frame, anchors);
     if (ready) return ready;
   }

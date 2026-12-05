@@ -158,7 +158,10 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       const value = await invoke('calibrationAspectRatioConfigure', ratio);
       if (!signal.aborted) render(value);
     },
-    openManual: () => visitManual('regions'),
+    openManual: async (frameId) => {
+      visitManual('regions');
+      if (frameId) await showCalibration('feed', frameId);
+    },
     onChange: updateControls,
   });
   const playbackBar = ui.h('header', 'delta-playback-bar');
@@ -1144,7 +1147,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       if (!signal.aborted) { knowledgeMessage.textContent = errorText(error); knowledgeMessage.classList.add('bad'); }
     } finally { busy = false; if (!signal.aborted) updateControls(); }
   }
-  async function showCalibration(purpose: 'feed' | 'items' = 'feed'): Promise<void> {
+  async function showCalibration(purpose: 'feed' | 'items' = 'feed', calibrationFrameId?: string): Promise<void> {
     if (previewCalibration.disabled || !state || signal.aborted) return;
     const doc = sheet.el.ownerDocument;
     const hadFocus = doc.activeElement === previewCalibration;
@@ -1158,7 +1161,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     const current = () => !previewSignal.aborted && version === calibrationVersion && expected === generation;
     updateControls();
     try {
-      const frame = await ctx.invoke('detectionPreview', [], previewSignal);
+      const frame = await ctx.invoke('detectionPreview', calibrationFrameId ? [calibrationFrameId] : [], previewSignal);
       if (!current()) return;
       const blob = await ctx.invokePreviewBinary(frame.frameId, previewSignal);
       if (!current()) return;

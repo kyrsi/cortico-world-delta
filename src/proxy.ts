@@ -29,7 +29,8 @@ export async function runCalibrationOperation(request: CalibrationWorkerRequest,
       };
       const unavailable = () => finish(failure('worker-failed'));
       const cancelled = () => finish(failure('cancelled'));
-      const timer = setTimeout(() => finish(failure('worker-timeout')), request.kind === 'calibration-source' ? 5000 : 25_000);
+      const timeoutMs = request.kind === 'calibration-source' ? 5000 : request.kind === 'calibration-suggest' ? 60_000 : 25_000;
+      const timer = setTimeout(() => finish(failure('worker-timeout')), timeoutMs);
       signal.addEventListener('abort', cancelled, { once: true });
       child.on('message', (message: CalibrationWorkerResult | IdentityDebugProgress) => {
         if (settled) return;

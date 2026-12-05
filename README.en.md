@@ -5,7 +5,7 @@
 <h1 align="center">Game observer</h1>
 <p align="center">Let Coo check kill notifications and the safe box in Delta Force at regular intervals.</p>
 <p align="center"><a href="README.md" lang="zh-CN">简体中文</a> · English</p>
-<p align="center"><code>1.4.1</code> · <code>Windows</code> · <code>Cortico World API 6</code> · <a href="LICENSE">AGPL-3.0-or-later</a></p>
+<p align="center"><code>1.4.2</code> · <code>Windows</code> · <code>Cortico World API 6</code> · <a href="LICENSE">AGPL-3.0-or-later</a></p>
 
 Game observer watches the monitor you select, reads combat notifications with Windows OCR and looks for red-tier loot candidates in inventory and container grids. Coo can react to an event with its screenshot and your own game notes. Your pet can stay on one monitor while you play on another.
 
@@ -16,7 +16,7 @@ Game observer watches the monitor you select, reads combat notifications with Wi
 
 ## Install
 
-The current version is 1.4.1. The npm publication target is [cortico-world-delta@1.4.1](https://www.npmjs.com/package/cortico-world-delta/v/1.4.1). Public version 1.2.0 has been withdrawn. A local trial can still be installed from a directory with the steps below.
+This unpublished 1.4.2 candidate retains the npm 1.4.1 unmount-cleanup fix and credited PC example. V3 calibration adds regional scans, partial-text candidates, local re-reading and two-player squad support. If recognition fails, manual selection uses the same captured image. Automatic calibration passed on a 1920×1080 squad-image replay; the original low-resolution solo image still needs manual selection. Use the local installation steps below. [1.4.2 candidate notes](documents/releases/1.4.2.md)
 
 1. Extract the local trial package and use advanced mode **Extensions → Install from local directory**. Select the folder containing `package.json`, `describe.json` and `dist`, and keep it in place. Run `npm run build` first when installing from source.
 2. Restart when prompted, activate **Game observer** under **My Worlds** and open the observer panel.
@@ -33,7 +33,7 @@ Calibration has been replayed on 16:9 and 16:10 imagery. Native 4:3 remains unve
 
 One-click calibration shows a published PC deployment image and credits its source. Reference boxes are drawn on that image. Check the actual regions in the captured preview. The saved marker and preview remain visible; closing the preview retains the saved regions.
 
-On hosts supporting panel-unmount notifications, leaving the observer panel revokes temporary screen access for Quick setup and retains saved calibration regions. Cleanup uses the host panel-unmount notification API. Version 1.4.1 fixes cleanup requests being cancelled when leaving the page.
+On hosts supporting panel-unmount notifications, leaving the observer panel revokes temporary screen access for Quick setup and retains saved calibration regions. Cleanup uses the host panel-unmount notification API. Version 1.4.1 fixes cleanup requests being cancelled when leaving the page; this candidate retains that fix.
 
 Start and pause observation from the pinned top button. Quick setup and Configuration no longer provide duplicate observation controls.
 

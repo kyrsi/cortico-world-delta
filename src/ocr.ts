@@ -174,7 +174,8 @@ export async function createOcr(language: DeltaGameLanguage): Promise<DeltaOcrPo
     clearTimeout(timer); if (child.exitCode === null) child.kill();
   };
   let ready: Record<string, unknown>;
-  try { ready = await response(8000); } catch (error) { await close(); throw error; }
+  // Cold Windows PowerShell/WinRT startup measured 12–13 seconds on the production host.
+  try { ready = await response(20_000); } catch (error) { await close(); throw error; }
   const recognizeLayout = async (region: CapturedRegion): Promise<DeltaOcrLayout> => {
       if (closed) throw new Error('Windows OCR is closed');
       if (region.width * region.height > DELTA_MAX_ROI_PIXELS || region.bgra.byteLength !== region.width * region.height * 4) throw new Error('OCR region exceeds pixel limit');
