@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1360" viewBox="0 0 1600 1360" role="img" aria-labelledby="title desc">
+  <title id="title">V4-A 首阶段方案示意：视觉候选、局部文字复读与现有投影</title>
+  <desc id="desc">原创几何示意，尚未实现。准备页左上开始游戏标签有绿色下划线；右下单人为完整按钮，组队为配装与准备一比三分栏。青色虚线代表候选控件外框，橙色框代表文字墨迹框。第一阶段使用视觉控件框裁剪原图，局部 OCR 恢复文字墨迹框；开始与行动两处文字确认后，沿用文字锚点投影并校验四个区域。颜色仅作为线索，纯视觉直接投影不在本阶段范围。</desc>
+  <defs>
+    <style>
+      text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#192c3b}
+      .muted{fill:#526675}.white{fill:#e6edf2}.screen-muted{fill:#8a9ca7}
+      .small{font-size:21px}.body{font-size:24px}.label{font-size:27px;font-weight:600}
+      .outer{fill:none;stroke:#16c1d4;stroke-width:3;stroke-dasharray:10 6}
+      .ink{fill:none;stroke:#ed9a45;stroke-width:2}
+      .card{fill:#fff;stroke:#d9e2e7;stroke-width:2}
+      .screen-line{fill:none;stroke:#42535d;stroke-width:2}
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#617887"/></marker>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#31424b" stroke-width="1"/></pattern>
+  </defs>
+  <rect width="1600" height="1360" fill="#f1f5f7"/>
+  <text x="40" y="68" font-size="42" font-weight="700">V4-A：视觉引导局部文字复读</text>
+  <rect x="1120" y="28" width="440" height="58" rx="12" fill="#fff0cf" stroke="#dcb875"/>
+  <text x="1340" y="66" text-anchor="middle" font-size="27" font-weight="600" fill="#704d17">方案示意｜尚未实现</text>
+  <text x="42" y="111" class="body muted">视觉框用于裁剪复读；两处文字确认后再投影保存。</text>
+
+  <text x="40" y="156" class="label">准备页的结构线索</text>
+  <rect x="40" y="176" width="960" height="540" rx="12" fill="#1d2b34"/>
+  <rect x="40" y="176" width="960" height="540" rx="12" fill="url(#grid)" opacity=".45"/>
+  <path d="M40 568L240 412L403 517L590 342L774 450L1000 382V716H40Z" fill="#283d43"/>
+  <path d="M40 629L273 538L507 620L744 472L1000 577V716H40Z" fill="#34474a" opacity=".65"/>
+  <rect x="40" y="176" width="960" height="105" rx="12" fill="#14232c"/>
+  <text x="108" y="231" class="white" font-size="28" font-weight="600">开始游戏</text>
+  <rect x="100" y="252" width="132" height="5" fill="#83e5af"/>
+  <rect x="86" y="193" width="164" height="78" class="outer"/>
+  <rect x="104" y="204" width="120" height="34" class="ink"/>
+  <text x="306" y="231" class="screen-muted body">干员</text>
+  <text x="428" y="231" class="screen-muted body">仓库</text>
+  <text x="550" y="231" class="screen-muted body">任务</text>
+  <path d="M167 273V321H326" stroke="#16c1d4" stroke-width="2" fill="none"/>
+  <text x="339" y="329" class="white small">标签范围 + 绿色下划线</text>
+  <text x="105" y="437" class="white" font-size="30">准备大厅</text>
+  <text x="106" y="474" class="screen-muted small">背景为原创抽象示意</text>
+  <text x="106" y="508" class="screen-muted small">不表示真实游戏画面或检测结果</text>
+  <rect x="641" y="589" width="308" height="79" fill="#203d36" stroke="#80dca5" stroke-width="2"/>
+  <rect x="744" y="589" width="205" height="79" fill="#80dca5"/>
+  <path d="M744 589V668" stroke="#b3f1cc" stroke-width="2"/>
+  <text x="693" y="638" text-anchor="middle" class="white" font-size="26">配装</text>
+  <text x="846" y="638" text-anchor="middle" font-size="26" font-weight="600">准备[1/3]</text>
+  <rect x="631" y="579" width="328" height="99" class="outer"/>
+  <rect x="664" y="611" width="58" height="34" class="ink"/>
+  <rect x="782" y="611" width="129" height="34" class="ink"/>
+  <path d="M795 579V539H665" stroke="#16c1d4" stroke-width="2" fill="none"/>
+  <text x="420" y="547" class="white small">组队时保留整组外框</text>
+  <text x="62" y="695" class="screen-muted" font-size="18">图中框线用于解释几何关系，位置与大小均为示意。</text>
+
+  <text x="1040" y="156" class="label">同一区域的两类布局</text>
+  <rect x="1040" y="176" width="520" height="540" rx="12" class="card"/>
+  <text x="1070" y="220" class="body" font-weight="600">单人：整按钮</text>
+  <rect x="1084" y="251" width="432" height="80" fill="#80dca5"/>
+  <rect x="1074" y="241" width="452" height="100" class="outer"/>
+  <text x="1300" y="302" text-anchor="middle" font-size="30" font-weight="600">行前备战</text>
+  <rect x="1234" y="274" width="132" height="36" class="ink"/>
+  <text x="1070" y="390" class="body" font-weight="600">组队：整组控件 + 内部分栏</text>
+  <rect x="1084" y="421" width="432" height="80" fill="#26493d"/>
+  <rect x="1228" y="421" width="288" height="80" fill="#80dca5"/>
+  <path d="M1228 421V501" stroke="#c6efcf" stroke-width="2"/>
+  <rect x="1074" y="411" width="452" height="100" class="outer"/>
+  <text x="1156" y="472" text-anchor="middle" class="white" font-size="30">配装</text>
+  <text x="1372" y="472" text-anchor="middle" font-size="30" font-weight="600">准备[1/3]</text>
+  <rect x="1121" y="444" width="70" height="36" class="ink"/>
+  <rect x="1298" y="444" width="148" height="36" class="ink"/>
+  <path d="M1073 554H1134" class="outer"/>
+  <text x="1151" y="562" class="small">候选控件外框</text>
+  <rect x="1074" y="585" width="60" height="26" class="ink"/>
+  <text x="1151" y="607" class="small">文字墨迹框（OCR 框）</text>
+  <text x="1070" y="640" class="small muted">分栏与边缘定位裁剪。</text>
+  <text x="1070" y="672" class="small muted">文字确认场景并提供投影锚点。</text>
+  <text x="1070" y="704" class="small muted">颜色只是线索，不能单独确认场景。</text>
+
+  <text x="40" y="779" class="label">拟议首阶段链路</text>
+  <text x="290" y="779" class="small muted">候选控件外框 ≠ 文字墨迹框；本阶段不做纯视觉直接投影。</text>
+  <rect x="40" y="807" width="480" height="420" rx="14" class="card"/>
+  <rect x="560" y="807" width="480" height="420" rx="14" class="card"/>
+  <rect x="1080" y="807" width="480" height="420" rx="14" class="card"/>
+  <circle cx="79" cy="852" r="20" fill="#e4f6f8"/>
+  <text x="79" y="860" text-anchor="middle" class="body">1</text>
+  <text x="114" y="862" class="label">识别候选控件外框</text>
+  <text x="70" y="904" class="small muted">保留标签、整按钮或整组分栏的范围</text>
+  <rect x="84" y="950" width="392" height="94" fill="#26493d"/>
+  <rect x="214" y="950" width="262" height="94" fill="#80dca5"/>
+  <rect x="74" y="940" width="412" height="114" class="outer"/>
+  <text x="149" y="1007" text-anchor="middle" class="white" font-size="27">配装</text>
+  <text x="345" y="1007" text-anchor="middle" font-size="27">准备[1/3]</text>
+  <rect x="117" y="980" width="64" height="35" class="ink"/>
+  <rect x="277" y="980" width="136" height="35" class="ink"/>
+  <text x="70" y="1102" class="body" font-weight="600">外框尺寸 ≠ 字符宽度</text>
+  <text x="70" y="1143" class="small muted">字体、字距和人数会改变文字框。</text>
+  <text x="70" y="1178" class="small muted">不能直接把文字中心当作控件中心。</text>
+
+  <path d="M525 1000H554" stroke="#617887" stroke-width="3" marker-end="url(#arrow)"/>
+  <circle cx="599" cy="852" r="20" fill="#e4f6f8"/>
+  <text x="599" y="860" text-anchor="middle" class="body">2</text>
+  <text x="634" y="862" class="label">局部复读确认文字</text>
+  <text x="590" y="904" class="small muted">在原图局部 OCR 中恢复文字墨迹框</text>
+  <rect x="596" y="940" width="130" height="43" rx="7" fill="#e4f6f8" stroke="#16c1d4"/>
+  <text x="661" y="969" text-anchor="middle" font-size="21">controlBox</text>
+  <path d="M733 961H752" stroke="#617887" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="762" y="940" width="113" height="43" rx="7" fill="#edf3f6" stroke="#8ba0ad"/>
+  <text x="818" y="969" text-anchor="middle" font-size="21">textCrop</text>
+  <path d="M882 961H901" stroke="#617887" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="911" y="940" width="99" height="43" rx="7" fill="#fff0d6" stroke="#ed9a45"/>
+  <text x="960" y="969" text-anchor="middle" font-size="21">inkBox</text>
+  <rect x="611" y="1008" width="379" height="116" fill="#edf3f6" stroke="#8ba0ad" stroke-width="2" stroke-dasharray="5 5"/>
+  <rect x="633" y="1032" width="335" height="69" fill="#80dca5"/>
+  <rect x="623" y="1022" width="355" height="89" class="outer"/>
+  <text x="800" y="1079" text-anchor="middle" font-size="29" font-weight="600">准备[1/3]</text>
+  <rect x="728" y="1050" width="144" height="37" class="ink"/>
+  <text x="590" y="1163" class="small muted">确认“开始游戏”与行动文案两处文字。</text>
+  <text x="590" y="1199" class="small muted">把文字框坐标映射回原图。</text>
+
+  <path d="M1045 1000H1074" stroke="#617887" stroke-width="3" marker-end="url(#arrow)"/>
+  <circle cx="1119" cy="852" r="20" fill="#e4f6f8"/>
+  <text x="1119" y="860" text-anchor="middle" class="body">3</text>
+  <text x="1154" y="862" class="label">沿用投影并检查区域</text>
+  <text x="1110" y="904" class="small muted">传入文字锚点，沿用现有投影与校验</text>
+  <rect x="1110" y="954" width="420" height="197" fill="#edf3f6" stroke="#a3b6c4" stroke-width="2"/>
+  <rect x="1393" y="971" width="119" height="51" rx="3" fill="#fff0d6" stroke="#c88f28" stroke-width="2"/>
+  <text x="1452" y="1004" text-anchor="middle" font-size="20">击杀</text>
+  <rect x="1247" y="1102" width="138" height="33" rx="3" fill="#e9e5fa" stroke="#8a73bf" stroke-width="2"/>
+  <text x="1316" y="1125" text-anchor="middle" font-size="20">个人反馈</text>
+  <rect x="1130" y="1002" width="113" height="86" rx="3" fill="#dff0e7" stroke="#639c7c" stroke-width="2"/>
+  <text x="1186" y="1052" text-anchor="middle" font-size="20">物品</text>
+  <rect x="1130" y="1102" width="100" height="33" rx="3" fill="#deedf7" stroke="#578db7" stroke-width="2"/>
+  <text x="1180" y="1125" text-anchor="middle" font-size="20">场景</text>
+  <text x="1110" y="1196" class="small muted">区域位置仅示意，不是 V4 已识别结果。</text>
+
+  <rect x="40" y="1257" width="1520" height="65" rx="12" fill="#e4edf2"/>
+  <text x="65" y="1298" class="body">文字未确认或 ROI 校验失败时保留已有配置；视觉候选框不能直接触发自动保存。</text>
+</svg>
