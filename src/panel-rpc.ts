@@ -23,9 +23,8 @@ export interface DeltaPanelHost {
   reloadKnowledge(): void;
   restoreKnowledge(): void;
   listStandaloneDisplays(): Promise<CuaDisplay[]>;
-  authorizeStandalone(displayId: string, calibrationOnly: boolean): Promise<DeltaState>;
+  authorizeStandalone(displayId: string, mode: 'calibration' | 'grant' | 'start'): Promise<DeltaState>;
   cancelCalibration(): DeltaState;
-  hasBinding(): boolean;
   setIntent(intent: DeltaIntent): Promise<DeltaState>;
   reconcile(): void;
   previewForSave(frameId: unknown): Promise<DeltaCapture | null>;
@@ -152,16 +151,17 @@ const table = {
   knowledgeReload: { validate: none, handle: (host) => runKnowledge(host, () => { host.reloadKnowledge(); }) },
   knowledgeRestore: { validate: none, handle: (host) => runKnowledge(host, () => { host.restoreKnowledge(); }) },
   state: { validate: none, handle: (host) => host.state() },
-  start: { validate: none, handle(host) { if (!host.hasBinding()) throw new Error(host.errors.unavailable); return host.setIntent('running'); } },
+  start: { validate: none, handle: (host) => host.setIntent('running') },
   listStandaloneDisplays: { validate: none, handle: (host) => host.listStandaloneDisplays() },
-  prepareCalibration: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, true) },
+  prepareCalibration: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, 'calibration') },
+  grantStandalone: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, 'grant') },
   cancelCalibration: { validate: none, handle: (host) => host.cancelCalibration() },
   quickSetupConfigure: { validate: quickSetup, handle(host, [request]) {
     host.persist({ detection: { enabled: request.combat, ...(request.combat && { language: request.language }) },
       loot: { enabled: request.loot, ...(request.loot && { language: request.language }) } });
     return host.state();
   } },
-  startStandalone: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, false) },
+  startStandalone: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, 'start') },
   pause: { validate: none, handle: (host) => host.setIntent('paused') },
   stop: { validate: none, handle: (host) => host.setIntent('stopped') },
   simulate: { validate: simulateRequest, handle: (host, [request]) => host.simulate(request) },

@@ -363,7 +363,7 @@ test('revoking the host screen permission disables the one-shot calibration unti
   assert.deepEqual(p.calibrationCalls, []);
 });
 
-test('standalone setup grants one-shot calibration and closing setup revokes the grant', async t => {
+test('standalone setup grants screen access without observing and retains it when setup closes', async t => {
   const p = await panel(t, { standalone: true, detection: { language: 'zh-CN' }, loot: { enabled: false } });
   const grant = '[data-source-grant]', capture = '[data-calibration-action="suggest"]';
   await p.click(play);
@@ -372,33 +372,49 @@ test('standalone setup grants one-shot calibration and closing setup revokes the
   await p.edit('.delta-screen-permission select', display.id);
   await p.click(grant);
   assert.equal(p.el(capture).disabled, false);
-  assert.ok(p.requests.includes('prepareCalibration'));
+  let state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, true);
+  assert.equal(state.configuredDisplayId, display.id);
+  assert.equal(state.intent, 'stopped'); assert.equal(state.worker.pid, null);
+  assert.equal(state.worker.captures, 0);
   await p.click(action('close'));
-  assert.ok(p.requests.includes('cancelCalibration'));
-  assert.ok(!p.requests.includes('startStandalone'));
+  state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, true);
+  assert.equal(state.calibrationDisplayId, null);
   await p.click(play);
+  assert.equal(p.el(capture).disabled, false);
+  await p.click(`button[aria-label="${observerText('zh').stop}"]`);
+  state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, false);
   assert.equal(p.el(capture).disabled, true);
+  assert.ok(!p.requests.includes('startStandalone') && !p.requests.includes('start'));
   assert.deepEqual(p.calibrationCalls, []);
 });
 
-test('standalone play with complete settings confirms the selected display before starting', async t => {
+test('standalone play with complete settings grants the selected display before a separate start', async t => {
   const p = await panel(t, { standalone: true, detection: { enabled: false }, loot: { language: 'zh-CN', calibration: lootAreas } });
   await p.click(play);
   assert.equal(p.el(wizard).hidden, true);
   assert.equal(p.el('[data-source-grant]').closest('[hidden]'), null);
   const pauseNote = p.el('[data-capture-pause]');
-  assert.equal(pauseNote.closest('[hidden]'), null);
-  assert.equal(pauseNote.textContent, captureText('zh').pauseCapture);
+  assert.notEqual(pauseNote.closest('[hidden]'), null);
   assert.equal(p.el(overall).dataset.observerOverall, 'permission');
   assert.equal(p.el(play).dataset.mode, 'setup');
   assert.equal(p.requests.includes('startStandalone'), false);
   await p.edit('.delta-screen-permission select', display.id);
   await p.click('[data-source-grant]');
+  let state = await p.invoke('state');
+  assert.equal(state.intent, 'stopped'); assert.equal(state.worker.pid, null); assert.equal(state.worker.captures, 0);
+  assert.equal(state.standaloneGranted, true); assert.equal(state.configuredDisplayId, display.id);
+  assert.equal(p.el(play).dataset.mode, 'start');
+  assert.equal(p.requests.includes('start'), false);
+  await p.click(play);
   await waitUntil(() => p.el(play).dataset.mode === 'pause');
+  state = await p.invoke('state');
+  assert.equal(state.intent, 'running');
   assert.equal(p.el('[data-capture-pause]').closest('[hidden]'), null);
   assert.equal(p.el('[data-capture-pause]').textContent, captureText('zh').pauseCapture);
-  assert.deepEqual(p.requests.filter(op => op === 'startStandalone'), ['startStandalone']);
-  assert.equal(p.requests.includes('prepareCalibration'), false);
+  assert.equal(p.requests.includes('startStandalone') || p.requests.includes('prepareCalibration'), false);
   await p.click(play);
   await waitUntil(() => p.el(play).dataset.mode === 'start');
   assert.equal(p.el(overall).dataset.observerOverall, 'paused');
@@ -412,15 +428,17 @@ test('the status arrow opens quick setup at the first missing field', async t =>
   assert.equal(p.requests.includes('start'), false);
 });
 
-test('the standalone status arrow opens the display choice without starting', async t => {
+test('the standalone status arrow focuses the visible display choice without authorizing or starting', async t => {
   const p = await panel(t, { standalone: true, detection: { enabled: false }, loot: { language: 'zh-CN', calibration: lootAreas } });
   assert.equal(p.el(overall).dataset.observerOverall, 'permission');
   assert.equal(p.el(play).dataset.mode, 'setup');
-  assert.notEqual(p.el('[data-source-grant]').closest('[hidden]'), null);
+  assert.equal(p.el('[data-source-grant]').closest('[hidden]'), null);
   await p.click(statusJump);
   assert.equal(p.el(wizard).hidden, true);
   assert.equal(p.el('[data-source-grant]').closest('[hidden]'), null);
-  assert.equal(p.requests.includes('startStandalone'), false);
+  assert.equal(p.document.activeElement.closest('.delta-screen-permission'), p.el('.delta-screen-permission'));
+  const state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, false); assert.equal(state.intent, 'stopped'); assert.equal(state.worker.pid, null);
 });
 
 test('the status arrow stays hidden when the host withholds viewing permission', async t => {
@@ -439,6 +457,10 @@ test('changing resolution on the same standalone display returns to area calibra
   await p.click(play);
   await p.edit('.delta-screen-permission select', display.id);
   await p.click('[data-source-grant]');
+  const state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, true); assert.equal(state.intent, 'stopped'); assert.equal(state.worker.pid, null);
+  assert.equal(p.el(play).dataset.mode, 'setup');
+  await p.click(play);
   assert.equal(p.el(wizard).hidden, false);
   assert.equal(p.el(jump('lootRegions')).closest('[hidden]'), null);
   assert.equal(p.requests.includes('startStandalone'), false);

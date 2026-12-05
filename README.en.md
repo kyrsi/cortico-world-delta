@@ -5,7 +5,7 @@
 <h1 align="center">Game observer</h1>
 <p align="center">Let Coo check kill notifications and the safe box in Delta Force at regular intervals.</p>
 <p align="center"><a href="README.md" lang="zh-CN">简体中文</a> · English</p>
-<p align="center"><code>1.4.3</code> · <code>Windows</code> · <code>Cortico World API 6</code> · <a href="LICENSE">AGPL-3.0-or-later</a></p>
+<p align="center"><code>1.4.4</code> · <code>Windows</code> · <code>Cortico World API 6</code> · <a href="LICENSE">AGPL-3.0-or-later</a></p>
 
 Game observer watches the monitor you select, reads combat notifications with Windows OCR and looks for red-tier loot candidates in inventory and container grids. Coo can react to an event with its screenshot and your own game notes. Your pet can stay on one monitor while you play on another.
 
@@ -16,7 +16,7 @@ Game observer watches the monitor you select, reads combat notifications with Wi
 
 ## Install
 
-This unpublished 1.4.3 candidate adds saved calibration status, corresponding screenshots and a clear action in Quick setup. It retains V3, bounded projection, cancellation and squad-count matching fixes. Failed automatic recognition can use the same screenshot for manual selection; low-resolution text may still require manual calibration. Use the local installation steps below. [1.4.3 candidate notes](documents/releases/1.4.3.md)
+This unpublished 1.4.4 candidate separates display permission from Start observation: grant access to the selected display, calibrate as needed, then start continuous observation separately. It retains saved calibration status, corresponding screenshots, the clear action, V3 and the earlier projection, cancellation and squad-count fixes. Failed automatic recognition can use the same screenshot for manual selection; low-resolution text may still require manual calibration. Use the local installation steps below. [1.4.4 candidate notes](documents/releases/1.4.4.md)
 
 1. Extract the local trial package and use advanced mode **Extensions → Install from local directory**. Select the folder containing `package.json`, `describe.json` and `dist`, and keep it in place. Run `npm run build` first when installing from source.
 2. Restart when prompted, activate **Game observer** under **My Worlds** and open the observer panel.
@@ -41,7 +41,7 @@ Cancel during loading stops that calibration attempt and temporarily disables re
 
 Saved calibration shows combat and item regions separately, including the latest available display geometry check. Expand View saved image to inspect the corresponding screenshot, save time and region overlays, including after reopening or restarting. Legacy calibration without an image is identified explicitly. Clear calibration requires confirmation and removes both region sets and their images while retaining other settings. Geometry compatibility does not verify the game scene or recognition accuracy. [Usage and validation (Chinese)](documents/testing/saved-calibration.md)
 
-On hosts supporting panel-unmount notifications, leaving the observer panel revokes temporary screen access for Quick setup and retains saved calibration regions. Cleanup uses the host panel-unmount notification API. Version 1.4.1 fixes cleanup requests being cancelled when leaving the page; this candidate retains that fix.
+Allow screen capture grants display access for the current session; leaving the panel does not revoke it. Pausing or stopping observation, or restarting Core, requires permission again. Legacy temporary calibration access is still revoked through the host panel-unmount notification, preserving saved regions.
 
 Start and pause observation from the pinned top button. Quick setup and Configuration no longer provide duplicate observation controls.
 

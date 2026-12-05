@@ -416,8 +416,8 @@ export class DeltaWorld implements World {
       savedCalibration: this.savedCalibrationState(snapshot),
       speech: { config: this.speechConfig(), lastSelectedAt: this.queue.selectedAtMs() === null ? null : new Date(this.queue.selectedAtMs()!).toISOString(),
         lastActivityAt: this.queue.activityAtMs() === null ? null : new Date(this.queue.activityAtMs()!).toISOString() }, knowledge: this.knowledge.state(),
-      actions: { start: !!this.binding && !!this.host && !!this.options.cfg.enabled && !blocked && (this.intent !== 'running' || this.exhausted),
-        pause: this.intent === 'running', stop: this.intent !== 'stopped' || this.pendingGrant !== null || this.calibrationGrant !== null,
+      actions: { start: !!snapshot && !!this.host && !!this.options.cfg.enabled && !blocked && (this.intent !== 'running' || this.exhausted),
+        pause: this.intent === 'running', stop: this.intent !== 'stopped' || this.pendingGrant !== null || this.calibrationGrant !== null || this.grantedDisplayId !== null,
         simulate: this.phase === 'running' && this.worker !== null && this.frame !== null && !blocked } });
   }
   state(): DeltaState { this.reconcile(); this.expire(); return this.stateSnapshot(); }
@@ -481,18 +481,19 @@ export class DeltaWorld implements World {
   }
   private revokeCalibrationGrant(): void {
     if (this.pendingGrant?.calibrationOnly) this.pendingGrant = null;
-    if (!this.calibrationGrant) return;
     this.calibrationGrant = null;
     this.clearCalibration();
     this.preview = null;
   }
-  private async authorizeStandalone(displayId: string, calibrationOnly: boolean, unavailable: string): Promise<DeltaState> {
-    if (calibrationOnly && this.intent === 'running') throw new Error(unavailable);
+  private async authorizeStandalone(displayId: string, mode: 'calibration' | 'grant' | 'start', unavailable: string): Promise<DeltaState> {
+    const calibrationOnly = mode === 'calibration';
+    if (mode !== 'start' && this.intent === 'running') throw new Error(unavailable);
     const request = { calibrationOnly };
     this.pendingGrant = request;
     try {
       const displays = await this.listStandaloneDisplays(unavailable);
-      if (this.pendingGrant !== request || !this.host || !this.options.cfg.enabled || (!calibrationOnly && !this.host.modelFacts.accepts('image/jpeg'))
+      if (this.pendingGrant !== request || !this.host || !this.options.cfg.enabled || (mode === 'start' && !this.host.modelFacts.accepts('image/jpeg'))
+        || (mode !== 'start' && this.intent === 'running')
         || !displays.some(display => display.id === displayId)) throw new Error(unavailable);
       if (this.options.cfg.standaloneDisplayId !== displayId) this.options.persist({ standaloneDisplayId: displayId });
       this.clearCalibration();
@@ -503,7 +504,9 @@ export class DeltaWorld implements World {
       }
       this.calibrationGrant = null;
       this.grantedDisplayId = displayId;
-      return await this.setIntent('running', unavailable);
+      if (mode === 'start') return await this.setIntent('running', unavailable);
+      this.intent = 'stopped';
+      return this.state();
     } finally {
       if (this.pendingGrant === request) this.pendingGrant = null;
     }
@@ -852,9 +855,8 @@ export class DeltaWorld implements World {
       reloadKnowledge: () => { this.knowledge.reload(); },
       restoreKnowledge: () => { this.knowledge.restore(); },
       listStandaloneDisplays: () => this.listStandaloneDisplays(errors.unavailable),
-      authorizeStandalone: (displayId, calibrationOnly) => this.authorizeStandalone(displayId, calibrationOnly, errors.unavailable),
-      cancelCalibration: () => { this.revokeCalibrationGrant(); return this.state(); },
-      hasBinding: () => !!this.binding,
+      authorizeStandalone: (displayId, mode) => this.authorizeStandalone(displayId, mode, errors.unavailable),
+      cancelCalibration: () => { this.pendingGrant = null; this.revokeCalibrationGrant(); return this.state(); },
       setIntent: (intent) => this.setIntent(intent, errors.unavailable),
       reconcile: () => { this.reconcile(); },
       previewForSave: (frameId) => this.previewForSave(frameId),

@@ -28,10 +28,10 @@ async function panel(t, { pending = false } = {}) {
   cfg.enabled = true;
   cfg.detection.enabled = true;
   cfg.detection.language = 'zh-CN';
-  let releaseDisplays, preparing = false;
+  let releaseDisplays, authorizing = false, cleanups = 0;
   const world = new DeltaWorld({ cfg, persist: patch => Object.assign(cfg, patch), standalone: {
     frameSourceModule: new URL('./fixtures/dual-display-source.mjs', import.meta.url).href,
-    listDisplays: () => pending && preparing ? new Promise(resolve => { releaseDisplays = () => resolve(displays); }) : Promise.resolve(displays),
+    listDisplays: () => pending && authorizing ? new Promise(resolve => { releaseDisplays = () => resolve(displays); }) : Promise.resolve(displays),
   } });
   const call = (method, args = []) => world.webUi('zh').invoke('observer', method, args);
   await world.start({ modelFacts: { accepts: () => true }, log: { warn() {}, child() { return this; } } });
@@ -47,8 +47,9 @@ async function panel(t, { pending = false } = {}) {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         const method = decodeURIComponent(req.url.split('/').at(-1));
-        if (method === 'prepareCalibration') preparing = true;
+        if (method === 'grantStandalone') authorizing = true;
         const result = await call(method, JSON.parse(Buffer.concat(chunks).toString()).args);
+        if (method === 'cancelCalibration') cleanups++;
         res.end(JSON.stringify(result));
       } catch (error) {
         res.statusCode = 400;
@@ -96,24 +97,31 @@ async function panel(t, { pending = false } = {}) {
   select.value = displays[0].id;
   select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   el('[data-source-grant]').click();
-  await until(() => pending ? !!releaseDisplays : world.state().calibrationDisplayId === displays[0].id, 'calibration authorization should start');
-  return { world, lifecycle, errors, release: () => releaseDisplays?.(), requests };
+  await until(() => pending ? !!releaseDisplays : world.state().standaloneGranted, 'screen authorization should start');
+  return { world, lifecycle, errors, release: () => releaseDisplays?.(), requests, cleanups: () => cleanups };
 }
 
-test('unmount revokes calibration permission through the real panel transport', async t => {
+test('unmount keeps completed screen authorization without starting observation', async t => {
   const p = await panel(t);
+  assert.equal(p.world.state().configuredDisplayId, displays[0].id);
   p.lifecycle.dispose();
-  await until(() => p.world.state().calibrationDisplayId === null, 'leaving the panel must revoke calibration permission');
+  await until(() => p.cleanups() === 1, 'leaving the panel must complete preview cleanup');
+  const state = p.world.state();
+  assert.equal(state.standaloneGranted, true);
+  assert.equal(state.calibrationDisplayId, null);
+  assert.equal(state.intent, 'stopped'); assert.equal(state.worker.pid, null); assert.equal(state.worker.captures, 0);
   assert.deepEqual(p.errors, []);
 });
 
-test('unmount cancels a calibration authorization still waiting for display enumeration', async t => {
+test('unmount cancels a screen authorization still waiting for display enumeration', async t => {
   const p = await panel(t, { pending: true });
   assert.equal(p.world.state().actions.stop, true);
   p.lifecycle.dispose();
   await until(() => !p.world.state().actions.stop, 'leaving the panel must cancel the pending permission request');
   p.release();
   await Promise.allSettled([...p.requests]);
-  assert.equal(p.world.state().calibrationDisplayId, null);
+  const state = p.world.state();
+  assert.equal(state.calibrationDisplayId, null); assert.equal(state.standaloneGranted, false);
+  assert.equal(state.intent, 'stopped'); assert.equal(state.worker.pid, null); assert.equal(state.worker.captures, 0);
   assert.deepEqual(p.errors, []);
 });

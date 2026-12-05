@@ -277,6 +277,7 @@ export interface DeltaPanelMethods {
   start: { args: []; result: DeltaState };
   listStandaloneDisplays: { args: []; result: CuaDisplay[] };
   prepareCalibration: { args: [displayId: string]; result: DeltaState };
+  grantStandalone: { args: [displayId: string]; result: DeltaState };
   cancelCalibration: { args: []; result: DeltaState };
   quickSetupConfigure: { args: [request: DeltaQuickSetupRequest]; result: DeltaState };
   startStandalone: { args: [displayId: string]; result: DeltaState };

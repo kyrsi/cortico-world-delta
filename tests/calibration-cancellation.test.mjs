@@ -28,6 +28,16 @@ const display = { id: 'fixture', name: 'Fixture display', primary: true, systemN
 const source = { display, topologyRevision: 'fixture' };
 const action = name => `[data-calibration-action="${name}"]`;
 
+function assertScreenAuthorization(world) {
+  const state = world.state();
+  assert.equal(state.standaloneGranted, true, 'Cancel must retain screen authorization');
+  assert.equal(state.configuredDisplayId, display.id, 'Cancel must retain the selected screen');
+  assert.equal(state.calibrationDisplayId, null);
+  assert.equal(state.intent, 'stopped');
+  assert.equal(state.worker.pid, null);
+  assert.equal(state.worker.captures, 0);
+}
+
 async function until(predicate, message, timeoutMs = 6500) {
   const deadline = Date.now() + timeoutMs;
   while (!predicate() && Date.now() < deadline) await delay(10);
@@ -215,8 +225,9 @@ async function mount(t, { existingCalibration = false, holdSuggest = false, hold
     select.value = display.id;
     select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
     click('[data-source-grant]');
-    await until(() => world.state().calibrationDisplayId === display.id && !el(action('suggest')).disabled,
-      'Calibration permission not granted');
+    await until(() => world.state().standaloneGranted && world.state().configuredDisplayId === display.id && !el(action('suggest')).disabled,
+      'Screen permission not granted');
+    assertScreenAuthorization(world);
   }
   return { world, attempts, sourceChecks, suggestRequests, beginResponses, dismissRequests, failedDismisses,
     errors, el, click, status, unmount: () => lifecycle.dispose(),
@@ -245,7 +256,7 @@ for (const existingCalibration of [false, true]) {
     p.click(action('cancel'));
     await until(() => attempt.signal.aborted, 'Cancel did not abort the backend calibration operation', 2500);
     assert.equal(p.status(), 'idle');
-    assert.equal(p.world.state().calibrationDisplayId, display.id, 'Cancel must retain the selected calibration screen');
+    assertScreenAuthorization(p.world);
     attempt.release();
     await p.settleSuggestions(1);
     assert.equal(await p.readConfigText(), before, 'A cancelled reply must not write config.json');
@@ -286,7 +297,7 @@ test('cancelling the countdown never starts capture and retains calibration perm
   await delay(3200);
   assert.equal(p.attempts.length, 0, 'Countdown cancellation must prevent every capture attempt');
   assert.equal(p.status(), 'idle');
-  assert.equal(p.world.state().calibrationDisplayId, display.id);
+  assertScreenAuthorization(p.world);
   assert.equal(await p.readConfigText(), before);
   assert.deepEqual(p.errors, []);
 });
@@ -326,7 +337,7 @@ test('cancellation received before its delayed suggestion prevents the reserved 
   await p.settleSuggestions(1);
   assert.equal(p.attempts.length, 0, 'A cancelled reservation must never start a worker');
   assert.equal(p.status(), 'idle');
-  assert.equal(p.world.state().calibrationDisplayId, display.id);
+  assertScreenAuthorization(p.world);
   assert.equal(await p.readConfigText(), before);
   assert.deepEqual(p.errors, []);
 });
@@ -345,7 +356,7 @@ test('cancellation during the source recheck aborts it and preserves the saved r
   await p.settleSuggestions(1);
   assert.equal(await p.readConfigText(), before, 'A cancelled source recheck must not replace saved regions');
   assert.equal(p.status(), 'idle');
-  assert.equal(p.world.state().calibrationDisplayId, display.id);
+  assertScreenAuthorization(p.world);
   assert.deepEqual(p.errors, []);
 });
 
@@ -373,7 +384,7 @@ test('cancelling a delayed reservation keeps retry disabled until dismissal is c
   await until(() => !p.el(action('suggest')).disabled, 'Confirmed cancellation did not restore retry');
   assert.equal(p.status(), 'idle');
   assert.equal(p.attempts.length, 0, 'The cancelled reservation must never capture');
-  assert.equal(p.world.state().calibrationDisplayId, display.id);
+  assertScreenAuthorization(p.world);
   assert.equal(await p.readConfigText(), before);
   assert.deepEqual(p.errors, []);
 });
@@ -401,8 +412,10 @@ test('a failed cancellation response shows cancel failed and does not poison the
   assert.equal(await p.readConfigText(), before);
   p.unmount();
   await until(() => attempt.signal.aborted, 'Unmount cleanup did not abort the outstanding operation');
+  assertScreenAuthorization(p.world);
   attempt.release();
   await p.settleSuggestions(1);
+  assertScreenAuthorization(p.world);
   assert.equal(await p.readConfigText(), before);
   assert.deepEqual(p.errors, []);
 });

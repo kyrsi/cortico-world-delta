@@ -4087,7 +4087,7 @@ import { join as join5, resolve as resolve2 } from "node:path";
 // package.json
 var package_default = {
   name: "cortico-world-delta",
-  version: "1.4.3",
+  version: "1.4.4",
   description: "\u8BA9 Coo \u53EF\u4EE5\u6309\u56FA\u5B9A\u9891\u7387\u89C2\u5BDF\u4E09\u89D2\u6D32\u7684\u51FB\u6740\u548C\u4FDD\u9669\u7BB1\u3002",
   license: "AGPL-3.0-or-later",
   repository: {
@@ -4434,12 +4434,10 @@ var table = {
     host.restoreKnowledge();
   }) },
   state: { validate: none, handle: (host) => host.state() },
-  start: { validate: none, handle(host) {
-    if (!host.hasBinding()) throw new Error(host.errors.unavailable);
-    return host.setIntent("running");
-  } },
+  start: { validate: none, handle: (host) => host.setIntent("running") },
   listStandaloneDisplays: { validate: none, handle: (host) => host.listStandaloneDisplays() },
-  prepareCalibration: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, true) },
+  prepareCalibration: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, "calibration") },
+  grantStandalone: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, "grant") },
   cancelCalibration: { validate: none, handle: (host) => host.cancelCalibration() },
   quickSetupConfigure: { validate: quickSetup, handle(host, [request]) {
     host.persist({
@@ -4448,7 +4446,7 @@ var table = {
     });
     return host.state();
   } },
-  startStandalone: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, false) },
+  startStandalone: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, "start") },
   pause: { validate: none, handle: (host) => host.setIntent("paused") },
   stop: { validate: none, handle: (host) => host.setIntent("stopped") },
   simulate: { validate: simulateRequest, handle: (host, [request]) => host.simulate(request) },
@@ -5291,9 +5289,9 @@ var DeltaWorld = class {
       },
       knowledge: this.knowledge.state(),
       actions: {
-        start: !!this.binding && !!this.host && !!this.options.cfg.enabled && !blocked && (this.intent !== "running" || this.exhausted),
+        start: !!snapshot && !!this.host && !!this.options.cfg.enabled && !blocked && (this.intent !== "running" || this.exhausted),
         pause: this.intent === "running",
-        stop: this.intent !== "stopped" || this.pendingGrant !== null || this.calibrationGrant !== null,
+        stop: this.intent !== "stopped" || this.pendingGrant !== null || this.calibrationGrant !== null || this.grantedDisplayId !== null,
         simulate: this.phase === "running" && this.worker !== null && this.frame !== null && !blocked
       }
     });
@@ -5367,18 +5365,18 @@ var DeltaWorld = class {
   }
   revokeCalibrationGrant() {
     if (this.pendingGrant?.calibrationOnly) this.pendingGrant = null;
-    if (!this.calibrationGrant) return;
     this.calibrationGrant = null;
     this.clearCalibration();
     this.preview = null;
   }
-  async authorizeStandalone(displayId2, calibrationOnly, unavailable) {
-    if (calibrationOnly && this.intent === "running") throw new Error(unavailable);
+  async authorizeStandalone(displayId2, mode, unavailable) {
+    const calibrationOnly = mode === "calibration";
+    if (mode !== "start" && this.intent === "running") throw new Error(unavailable);
     const request = { calibrationOnly };
     this.pendingGrant = request;
     try {
       const displays = await this.listStandaloneDisplays(unavailable);
-      if (this.pendingGrant !== request || !this.host || !this.options.cfg.enabled || !calibrationOnly && !this.host.modelFacts.accepts("image/jpeg") || !displays.some((display) => display.id === displayId2)) throw new Error(unavailable);
+      if (this.pendingGrant !== request || !this.host || !this.options.cfg.enabled || mode === "start" && !this.host.modelFacts.accepts("image/jpeg") || mode !== "start" && this.intent === "running" || !displays.some((display) => display.id === displayId2)) throw new Error(unavailable);
       if (this.options.cfg.standaloneDisplayId !== displayId2) this.options.persist({ standaloneDisplayId: displayId2 });
       this.clearCalibration();
       this.preview = null;
@@ -5388,7 +5386,9 @@ var DeltaWorld = class {
       }
       this.calibrationGrant = null;
       this.grantedDisplayId = displayId2;
-      return await this.setIntent("running", unavailable);
+      if (mode === "start") return await this.setIntent("running", unavailable);
+      this.intent = "stopped";
+      return this.state();
     } finally {
       if (this.pendingGrant === request) this.pendingGrant = null;
     }
@@ -5769,12 +5769,12 @@ var DeltaWorld = class {
         this.knowledge.restore();
       },
       listStandaloneDisplays: () => this.listStandaloneDisplays(errors.unavailable),
-      authorizeStandalone: (displayId2, calibrationOnly) => this.authorizeStandalone(displayId2, calibrationOnly, errors.unavailable),
+      authorizeStandalone: (displayId2, mode) => this.authorizeStandalone(displayId2, mode, errors.unavailable),
       cancelCalibration: () => {
+        this.pendingGrant = null;
         this.revokeCalibrationGrant();
         return this.state();
       },
-      hasBinding: () => !!this.binding,
       setIntent: (intent) => this.setIntent(intent, errors.unavailable),
       reconcile: () => {
         this.reconcile();

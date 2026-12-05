@@ -71,7 +71,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   let availability: 'loading' | 'active' | 'inactive' | 'unavailable' = 'loading';
   let polling = false, busy = false, generation = 0, stateRead = 0, appliedRead = 0;
   let pendingGrant = false;
-  let choosingObservationScreen = false, preparingScreen = false;
+  let choosingObservationScreen = false;
   let configDirty = false, lootConfigDirty = false, speechConfigDirty = false;
   let calibrationFrame: CuaFrame | null = null, calibrationRoi: DeltaRoi | null = null;
   let personalFeedbackRoi: DeltaRoi | null = null;
@@ -109,13 +109,8 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   const sourceBox = ui.h('div', 'delta-source-box');
   const startupGeometry = ui.h('p', 'delta-note');
   const sourceHeading = ui.h('h4', 'delta-source-label', S.source);
-  const picker = captureSourcePicker(ctx, sourceLabel, (id, trigger, calibration) => {
-    if (calibration) void authorizeCalibration(id);
-    else if (state && (setupIssues(state, picker.displayInfo()).length || (!setup.element.hidden && setup.pending()))) {
-      openSetup();
-      if (!setup.pending()) picker.focus();
-    } else void perform('start', { id, trigger });
-  }, updateControls, () => { choosingObservationScreen = false; updateControls(); play.focus(); });
+  const picker = captureSourcePicker(ctx, sourceLabel, id => void authorizeDisplay(id),
+    updateControls, () => { choosingObservationScreen = false; updateControls(); play.focus(); });
   sourceBox.append(sourceHeading, source, startupGeometry, picker.element);
   const refresh = ui.button('↻', { size: 'sm', onClick: () => void refreshState() });
   refresh.setAttribute('aria-label', S.refresh);
@@ -578,7 +573,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   }
   async function closeSetup() {
     if (busy || setup.element.hidden) return;
-    if (state?.calibrationDisplayId || preparingScreen) {
+    if (state?.calibrationDisplayId) {
       busy = true; updateControls();
       try { render(await invoke('cancelCalibration')); }
       catch (error) { ui.toast(errorText(error), 'bad'); return; }
@@ -590,24 +585,32 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     updateControls();
     configureSetup.focus();
   }
-  async function authorizeCalibration(id: string) {
-    if (busy || preparingScreen || setup.element.hidden || !state) return;
+  async function authorizeDisplay(id: string) {
+    if (busy || pendingGrant || !state || state.captureMode !== 'standalone') return;
     const expected = ++generation;
-    busy = preparingScreen = true; updateControls();
+    busy = pendingGrant = true; updateControls();
     try {
-      const value = await invoke('prepareCalibration', id);
-      if (!signal.aborted && expected === generation) render(value);
-    } catch (error) { if (!signal.aborted) ui.toast(errorText(error), 'bad'); }
-    finally { busy = preparingScreen = false; if (!signal.aborted) updateControls(); }
+      const value = await invoke('grantStandalone', id);
+      if (!signal.aborted && expected === generation) {
+        appliedRead = ++stateRead;
+        choosingObservationScreen = false;
+        render(value);
+      }
+    } catch (error) { if (!signal.aborted && expected === generation) ui.toast(errorText(error), 'bad'); }
+    finally {
+      if (!signal.aborted && expected === generation) { busy = pendingGrant = false; updateControls(); }
+    }
   }
   function playback() {
     if (!state || play.disabled) return;
     if (state.actions.pause && !state.actions.start) { void perform('pause'); return; }
+    if (state.captureMode === 'standalone' && picker.display() && picker.display() !== state.configuredDisplayId) {
+      choosingObservationScreen = true; updateControls(); picker.focus(); return;
+    }
     if (setupIssues(state, picker.displayInfo()).length || (!setup.element.hidden && setup.pending())) { openSetup(); return; }
     if (state.captureMode === 'standalone') {
-      choosingObservationScreen = true;
-      updateControls();
-      picker.focus();
+      if (state.standaloneGranted && picker.display() === state.configuredDisplayId) void perform('start');
+      else { choosingObservationScreen = true; updateControls(); picker.focus(); }
     } else if (state.actions.start) void perform('start');
   }
   function jumpToStatusFix() {
@@ -771,8 +774,8 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     const captureIssue = state?.startBlockedReason ?? state?.reason;
     const standalone = state?.captureMode === 'standalone';
     const selected = picker.display();
-    const captureAllowed = active && !!state?.bound && (standalone ? !!(state.standaloneGranted ||
-      (state.calibrationDisplayId && (!selected || selected === state.calibrationDisplayId)))
+    const captureAllowed = active && !!state?.bound && (standalone ? !!selected && (state.standaloneGranted
+      ? selected === state.configuredDisplayId : selected === state.calibrationDisplayId)
       : captureIssue !== 'view-disabled' && captureIssue !== 'observation-disabled' && captureIssue !== 'view-permission');
     const calibrationDisplay = state?.calibrationDisplayId || state?.configuredDisplayId || '';
     const identitySource = captureAllowed && state ? JSON.stringify([state.captureMode, calibrationDisplay, state.startupCheck.source?.topologyRevision]) : null;
@@ -815,6 +818,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     const pausing = !!state?.actions.pause && !state.actions.start;
     const incomplete = !!state && (setupIssues(state, picker.displayInfo()).length > 0 || (!setup.element.hidden && setup.pending()));
     const mayConfigure = !!state && setupIssues(state).length > 0;
+    const hasPermission = standalone && !!state?.standaloneGranted && !!selected && selected === state.configuredDisplayId;
     if (state) updatePlaybackStatus(state, setupIssues(state, picker.displayInfo()).length > 0);
     const needsScreen = status.dataset.observerOverall === 'permission';
     const mode = pausing ? 'pause' : incomplete || needsScreen ? 'setup' : 'start';
@@ -826,7 +830,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       play.title = play.getAttribute('aria-label')!;
     }
     play.disabled = (pausing ? busy || savedCalibration.pending() : locked) || !active || state?.captureMode === 'unsupported'
-      || (!pausing && !standalone && !state?.actions.start && !mayConfigure);
+      || (!pausing && !state?.actions.start && (standalone ? hasPermission && !incomplete : !mayConfigure));
     configureSetup.disabled = statusJump.disabled = !active || locked;
     stop.hidden = !pendingGrant && !state?.actions.stop;
     stop.disabled = savedCalibration.pending() || (!pendingGrant && (busy || !active || !state?.actions.stop));
@@ -1043,23 +1047,23 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     catch (error) { if (!signal.aborted && expected === generation) showUnavailable(S.stateFailed(errorText(error))); }
     finally { polling = false; if (!signal.aborted) updateControls(); }
   }
-  async function perform(action: Action, selection?: { id: string; trigger: HTMLButtonElement }): Promise<void> {
+  async function perform(action: Action): Promise<void> {
     const cancelsGrant = pendingGrant && action === 'stop';
     if (!state || (busy && !cancelsGrant) || signal.aborted) return;
     const revokesAccess = state.captureMode === 'standalone' && state.standaloneGranted && action !== 'start';
-    if (!cancelsGrant && ((!revokesAccess && quickCalibration.locked()) || (selection ? selection.trigger.disabled : !state.actions[action]))) return;
+    if (!cancelsGrant && ((!revokesAccess && quickCalibration.locked()) || !state.actions[action])) return;
     const doc = sheet.el.ownerDocument;
-    const trigger = selection?.trigger ?? (action === 'stop' ? stop : play);
+    const trigger = action === 'stop' ? stop : play;
     const hadFocus = doc.activeElement === trigger;
     const expected = ++generation;
-    pendingGrant = !!selection;
+    pendingGrant = false;
     busy = true;
     clearImages();
     clearCalibration();
     eventMessage.textContent = '';
     updateControls();
     try {
-      const value = selection ? await invoke('startStandalone', selection.id) : await invoke(action);
+      const value = await invoke(action);
       if (!signal.aborted && expected === generation) {
         choosingObservationScreen = false;
         setup.element.hidden = true; setupBack.hidden = true; setup.reset();
