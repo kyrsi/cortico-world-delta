@@ -85,6 +85,21 @@ export interface DeltaCalibrationRegions {
   loot: { itemsRoi: DeltaRoi; contextRoi: DeltaRoi };
 }
 export interface DeltaPreparationAnchors { start: DeltaRoi; actions: DeltaRoi }
+export interface DeltaCalibrationVisualCandidate {
+  kind: 'start' | 'actions';
+  /** All boxes use normalized full-frame coordinates. Control boxes are never projection anchors. */
+  viewport: DeltaRoi;
+  controlBox: DeltaRoi;
+  textCrop: DeltaRoi;
+}
+export interface DeltaCalibrationVisualEvidence {
+  candidates: DeltaCalibrationVisualCandidate[];
+  reason: 'text-unconfirmed' | 'ambiguous' | 'budget-exhausted' | 'no-candidates' | 'excluded-scene' | null;
+  ocrCalls: number;
+  ocrPixels: number;
+  scanPixels: number;
+  elapsedMs: number;
+}
 export type DeltaPreparationRegionSource = 'preset' | 'saved' | 'estimated';
 export type DeltaCalibrationDiagnostic = 'unsupported-layout' | 'scene-unrecognized' | 'ocr-unavailable';
 export type DeltaCalibrationFailure = DeltaCalibrationDiagnostic | 'capture-unavailable';
@@ -94,11 +109,14 @@ export type DeltaCalibrationSuggestion = ({ status: 'ready'; frame: CuaFrame; ex
   /** @deprecated Retained as null for older calibration panels. */
   nickname: string | null;
   anchors?: DeltaPreparationAnchors;
+  assisted?: 'visual';
+  visual?: DeltaCalibrationVisualEvidence;
   sources: { combat: DeltaPreparationRegionSource; loot: DeltaPreparationRegionSource } } & DeltaCalibrationRegions)
   | { status: 'inventory-ready'; frame: CuaFrame; expiresAt: string; loot: DeltaCalibrationRegions['loot']; sources: { loot: 'detected' } }
-  | { status: 'preparation-only'; frame: CuaFrame; expiresAt: string; anchors: DeltaPreparationAnchors }
+  | { status: 'preparation-only'; frame: CuaFrame; expiresAt: string; anchors: DeltaPreparationAnchors; visual?: DeltaCalibrationVisualEvidence }
+  | { status: 'visual-candidate'; frame: CuaFrame; expiresAt: string; visual: DeltaCalibrationVisualEvidence }
   | { status: 'save-failed'; frame: CuaFrame; expiresAt: string }
-  | ({ status: DeltaCalibrationDiagnostic } & ({ frame: CuaFrame; expiresAt: string } | { frame?: never; expiresAt?: never }))
+  | ({ status: DeltaCalibrationDiagnostic; visual?: DeltaCalibrationVisualEvidence } & ({ frame: CuaFrame; expiresAt: string } | { frame?: never; expiresAt?: never }))
   | { status: 'capture-unavailable'; frame?: never; expiresAt?: never };
 export interface DeltaCalibrationApplyRequest extends Partial<DeltaCalibrationRegions> {
   frameId: string;

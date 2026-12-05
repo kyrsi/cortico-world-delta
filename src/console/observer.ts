@@ -2,7 +2,7 @@
 import type { CuaDisplay, CuaFrame } from 'cortico-world-desktop-pet';
 import type { Language } from 'cortico/core/language.ts';
 import type { WebUi } from 'cortico/web/shared/client-panel.ts';
-import type { DeltaCalibrationChannel, DeltaEvent, DeltaGameLanguage, DeltaKind, DeltaLootSensitivity, DeltaPanelMethods, DeltaRoi, DeltaSpeechConfig, DeltaState } from '../protocol.ts';
+import type { DeltaCalibrationChannel, DeltaCalibrationVisualCandidate, DeltaEvent, DeltaGameLanguage, DeltaKind, DeltaLootSensitivity, DeltaPanelMethods, DeltaRoi, DeltaSpeechConfig, DeltaState } from '../protocol.ts';
 import { DEFAULT_GAME_ASPECT_RATIO, sameDeltaDisplay } from '../protocol.ts';
 import { observerText } from './strings.ts';
 import { detectionText } from './strings-detection.ts';
@@ -13,6 +13,7 @@ import { dashboardText } from './strings-dashboard.ts';
 import { captureText } from './strings-capture.ts';
 import { captureSourcePicker, standaloneReadAccess } from './capture-source.ts';
 import { quickCalibrationView } from './quick-calibration.ts';
+import { calibrationCandidates } from './calibration-candidates.ts';
 import { savedCalibrationState, savedCalibrationView } from './saved-calibration.ts';
 import { savedCalibrationText } from './strings-saved-calibration.ts';
 import { quickSetup, setupIssues, type SetupField } from './quick-setup.ts';
@@ -199,9 +200,9 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       const value = await invoke('calibrationAspectRatioConfigure', ratio);
       if (!signal.aborted) render(value);
     },
-    openManual: async (frameId) => {
+    openManual: async (frameId, candidates) => {
       visitManual('regions');
-      if (frameId) await showCalibration('feed', frameId);
+      if (frameId) await showCalibration('feed', frameId, candidates);
     },
     onChange: updateControls,
   });
@@ -431,7 +432,8 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   contextSelection.hidden = true;
   contextSelection.append(ui.h('span', 'delta-selection-label', L.context));
   const calibrationSurface = ui.h('div', 'delta-calibration-surface');
-  calibrationSurface.append(calibrationImage, selection, personalSelection, itemsSelection, contextSelection);
+  const manualCandidates = calibrationCandidates(ui, ctx.language);
+  calibrationSurface.append(calibrationImage, selection, personalSelection, itemsSelection, contextSelection, manualCandidates.overlay);
   screenshots.bind(calibrationImage, () => {
     const frameId = calibrationImage.dataset.frameId;
     return frameId && calibrationFrame?.frameId === frameId && !drag ? { kind: 'preview', frameId } : null;
@@ -452,7 +454,8 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   const regionGrid = ui.h('div', 'delta-region-fields');
   regionGrid.append(...regionFields.map(({ field }) => field));
   regionAdjust.append(ui.h('summary', null, D.adjust), regionGrid);
-  calibrationFigure.append(ui.field(D.purpose, regionPurpose), regionHint, calibrationSurface, calibrationCaption, regionError, regionAdjust);
+  calibrationFigure.append(ui.field(D.purpose, regionPurpose), regionHint, calibrationSurface, calibrationCaption,
+    manualCandidates.legend, manualCandidates.hint, regionError, regionAdjust);
   const calibrationBox = ui.h('div');
   calibrationBox.append(startupStatus, calibrationStatus, lootCalibrationStatus, ui.h('p', 'delta-note', C.hint), calibrationActions, calibrationFigure);
   const kind = ui.select({ options: KINDS.map((value) => ({ value, label: value === 'loot' ? L.candidate : S.kinds[value] })) });
@@ -730,6 +733,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     delete calibrationImage.dataset.displayId;
     delete calibrationImage.dataset.frameId;
     calibrationCaption.textContent = '';
+    manualCandidates.draw();
     regionError.textContent = '';
     calibrationFigure.hidden = true;
     selection.hidden = true;
@@ -1201,7 +1205,8 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       if (!signal.aborted) { knowledgeMessage.textContent = errorText(error); knowledgeMessage.classList.add('bad'); }
     } finally { busy = false; if (!signal.aborted) updateControls(); }
   }
-  async function showCalibration(purpose: 'feed' | 'items' = 'feed', calibrationFrameId?: string): Promise<void> {
+  async function showCalibration(purpose: 'feed' | 'items' = 'feed', calibrationFrameId?: string,
+    candidates?: readonly DeltaCalibrationVisualCandidate[]): Promise<void> {
     if (previewCalibration.disabled || !state || signal.aborted) return;
     const doc = sheet.el.ownerDocument;
     const hadFocus = doc.activeElement === previewCalibration;
@@ -1227,6 +1232,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       if (value.phase === 'running' && value.source ? !sameDeltaDisplay(value.source, frame.display)
         : (value.calibrationDisplayId || value.configuredDisplayId) && (value.calibrationDisplayId || value.configuredDisplayId) !== frame.display.id) return;
       calibrationFrame = frame;
+      if (calibrationFrameId === frame.frameId) manualCandidates.draw(candidates);
       calibrationUrl = URL.createObjectURL(blob);
       calibrationImage.src = calibrationUrl;
       calibrationImage.dataset.displayId = frame.display.id;

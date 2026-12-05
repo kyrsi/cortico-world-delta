@@ -2,10 +2,11 @@ import type { CapturedRegion } from 'cortico-world-desktop-pet/capture';
 import { PREPARATION_ROIS, SOLO_PREPARATION_MODE_ROI } from './calibration.ts';
 import { measureSafeBox } from './calibration-anchors-grid.ts';
 import { calibrationViewports, project } from './calibration-viewport.ts';
+import { CALIBRATION_VISUAL_LIMITS, findVisualCalibrationCandidates, visualCandidateMetadata, visualEvidence } from './calibration-visual.ts';
 import type { DeltaOcrBox as Box, DeltaOcrLine, DeltaOcrPort } from './ocr.ts';
 import { doubleOcrRaster } from './personal-text-fallback.ts';
 import { bgraGray, uiGreen } from './pixels.ts';
-import type { DeltaCalibrationRegions, DeltaRoi } from './protocol.ts';
+import type { DeltaCalibrationRegions, DeltaCalibrationVisualEvidence, DeltaRoi } from './protocol.ts';
 import { unionRect } from './rect.ts';
 import { confirmedPreparationText, preparationTextCandidates, type PreparationTextCandidate } from './preparation-text.ts';
 
@@ -17,6 +18,7 @@ const labels = {
   start: /^[开犴]始游戏$/u, gear: /^配装$/u, deploy: /^出发$/u,
   squad: /^(?:出发[[(]?[1-3彐]\/([23彐引])[\])]?|准备[[(]?(?:[12]\/2|[1-3]\/3)[\])]?)$/u,
   solo: /^行前备战$/u, mode: /^端游对局[一、]?$/u, matching: /^(匹配成功|正在匹配|正在搜索对局)$/u,
+  otherMode: /^开始行动$/u,
   safe: /^(安全箱|保险箱|safebox|securecontainer)$/u,
 };
 type Label = keyof typeof labels;
@@ -98,8 +100,7 @@ function matchingBanner(frame: CapturedRegion, start: Box, action: Box) {
   return false;
 }
 
-function preparation(frame: CapturedRegion, anchors: Anchor[]): CalibrationAnchors | null {
-  if (anchors.some(({ label }) => label === 'matching')) return null;
+function preparationActions(anchors: Anchor[]): Box[] {
   const boxes = (name: Label) => anchors.filter(({ label }) => label === name).map(({ box }) => box);
   const actions = boxes('solo'), modes = boxes('mode');
   for (const gear of boxes('gear')) {
@@ -111,7 +112,13 @@ function preparation(frame: CapturedRegion, anchors: Anchor[]): CalibrationAncho
         Math.abs(gear.y + gear.height / 2 - button.y - button.height / 2) <= Math.max(button.height, gear.height)) actions.push(unionRect(gear, button));
     }
   }
-  for (const start of boxes('start')) for (const action of actions) {
+  return actions;
+}
+function preparation(frame: CapturedRegion, anchors: Anchor[]): CalibrationAnchors | null {
+  if (anchors.some(({ label }) => label === 'matching')) return null;
+  const actions = preparationActions(anchors);
+  const starts = anchors.filter(({ label }) => label === 'start').map(({ box }) => box);
+  for (const start of starts) for (const action of actions) {
     if (action.x < start.x + start.width || action.y < start.y + 3 * start.height || matchingBanner(frame, start, action)) continue;
     return { scene: 'preparation', start: relative(start, frame), actions: relative(action, frame) };
   }
@@ -169,8 +176,17 @@ function preparationFocus(frame: CapturedRegion, anchors: Anchor[]): Box[] {
   return start ? candidates : candidates.map(box => ({ ...box, y: Math.max(0, box.y - 3 * size), height: Math.min(box.y, 3 * size) }));
 }
 
-/** Ratio selects the first search windows. Returned rectangles are measured in the complete captured frame. */
-export async function detectCalibrationAnchors(frame: CapturedRegion, aspectRatio: string, ocr: Pick<DeltaOcrPort, 'recognizeLayout'>): Promise<CalibrationAnchors | null> {
+export interface CalibrationDetectionOptions { deadline?: number; signal?: AbortSignal; visualFallback?: boolean }
+export interface CalibrationDetection { match: CalibrationAnchors | null; visual?: DeltaCalibrationVisualEvidence }
+const deadlineExceeded = Symbol('calibration-deadline');
+const visualBudgetExceeded = Symbol('visual-budget');
+
+/** Ratio selects the first search windows. Ink coordinates remain relative to the complete capture. */
+export async function detectCalibrationEvidence(frame: CapturedRegion, aspectRatio: string, ocr: Pick<DeltaOcrPort, 'recognizeLayout'>,
+  options: CalibrationDetectionOptions = {}): Promise<CalibrationDetection> {
+  const deadline = options.deadline ?? Date.now() + 60_000;
+  const check = () => { options.signal?.throwIfAborted(); if (Date.now() >= deadline) throw deadlineExceeded; };
+  let visual: DeltaCalibrationVisualEvidence | undefined, visualStarted = 0;
   const areas = calibrationViewports(frame, aspectRatio);
   const whole = areas[2];
   const scanned = new Set<string>(), anchors: Anchor[] = [];
@@ -190,12 +206,19 @@ export async function detectCalibrationAnchors(frame: CapturedRegion, aspectRati
     return a.label === b.label && Math.abs(a.box.x + a.box.width / 2 - b.box.x - b.box.width / 2) <= Math.max(a.box.width, b.box.width) / 2
       && Math.abs(a.box.y + a.box.height / 2 - b.box.y - b.box.height / 2) <= Math.max(a.box.height, b.box.height);
   }
-  async function scan(box: Box, enlarge = false, maxScale = 2.4, collectCandidates = true): Promise<PreparationTextCandidate[]> {
-    const key = [box.x, box.y, box.width, box.height, enlarge, maxScale].join('/');
+  async function scan(box: Box, enlarge = false, maxScale = 2.4, collectCandidates = true, visualRead = false): Promise<PreparationTextCandidate[]> {
+    check();
+    const key = [box.x, box.y, box.width, box.height, enlarge, maxScale, visualRead].join('/');
     if (scanned.has(key) || box.width < 2 || box.height < 2) return [];
     scanned.add(key);
     const raster = scanRaster(frame, box, enlarge, maxScale);
+    if (visualRead) {
+      const pixels = raster.width * raster.height;
+      if (visual!.ocrCalls >= CALIBRATION_VISUAL_LIMITS.maxOcrCalls || visual!.ocrPixels + pixels > CALIBRATION_VISUAL_LIMITS.maxOcrPixels) throw visualBudgetExceeded;
+      visual!.ocrCalls++; visual!.ocrPixels += pixels;
+    }
     const layout = await ocr.recognizeLayout({ ...frame, ...raster });
+    check();
     if (layout.truncated) return [];
     function sourceBox(p: Box): Box {
       const x = box.x + Math.round(p.x * box.width / raster.width), y = box.y + Math.round(p.y * box.height / raster.height);
@@ -245,41 +268,111 @@ export async function detectCalibrationAnchors(frame: CapturedRegion, aspectRati
     }
     return chosen && { scene: 'inventory', loot: { contextRoi: relative(chosen.title, frame), itemsRoi: relative(chosen.items, frame) } };
   }
-  for (const area of areas) {
-    await scan(project(area, { x: 0, y: 0, width: 1 / 3, height: 1 / 3 }));
-    await scan(project(area, { x: 2 / 3, y: 2 / 3, width: 1 / 3, height: 1 / 3 }));
-    await scan(project(area, { x: .24, y: .49, width: .42, height: .43 }));
-    const loot = inventory();
-    if (loot) return loot;
-    await scan(project(area, PREPARATION_ROIS.start), true);
-    await scan(project(area, PREPARATION_ROIS.actions), true);
-    if (anchors.some(({ label }) => label === 'deploy') && !anchors.some(({ label }) => label === 'squad')) await scan(project(area, SOLO_PREPARATION_MODE_ROI), true);
+  async function original(): Promise<CalibrationAnchors | null> {
+    for (const area of areas) {
+      await scan(project(area, { x: 0, y: 0, width: 1 / 3, height: 1 / 3 }));
+      await scan(project(area, { x: 2 / 3, y: 2 / 3, width: 1 / 3, height: 1 / 3 }));
+      await scan(project(area, { x: .24, y: .49, width: .42, height: .43 }));
+      const loot = inventory();
+      if (loot) return loot;
+      await scan(project(area, PREPARATION_ROIS.start), true);
+      await scan(project(area, PREPARATION_ROIS.actions), true);
+      if (anchors.some(({ label }) => label === 'deploy') && !anchors.some(({ label }) => label === 'squad')) await scan(project(area, SOLO_PREPARATION_MODE_ROI), true);
+      await refinePreparation();
+      const ready = preparation(frame, anchors);
+      if (ready) return ready;
+    }
+    await scan(whole);
+    const overviewLoot = inventory();
+    if (overviewLoot) return overviewLoot;
+    // Overlapping quadrants also cover controls moved outside the expected positions by a different layout.
+    for (const y of [0, .41]) for (const x of [0, .41]) {
+      await scan(project(whole, { x, y, width: .59, height: .59 }));
+    }
     await refinePreparation();
-    const ready = preparation(frame, anchors);
-    if (ready) return ready;
+    const found = inventory() ?? preparation(frame, anchors);
+    if (found || anchors.some(({ label }) => label === 'matching')) return found;
+    // A stretched font can be clearer at its native pixel width than after interpolation.
+    if (anchors.some(({ label }) => label === 'gear' || label === 'squad' || label === 'solo') && !anchors.some(({ label }) => label === 'start')) {
+      await scan(project(whole, { x: 0, y: 0, width: .58, height: .58 }), false, 1);
+      await refinePreparation();
+      const ready = preparation(frame, anchors);
+      if (ready) return ready;
+    }
+    for (const box of preparationFocus(frame, anchors)) {
+      await scan(box, true);
+      await refinePreparation();
+      const ready = preparation(frame, anchors);
+      if (ready) return ready;
+    }
+    return null;
   }
-  await scan(whole);
-  const overviewLoot = inventory();
-  if (overviewLoot) return overviewLoot;
-  // Overlapping quadrants also cover controls moved outside the expected positions by a different layout.
-  for (const y of [0, .41]) for (const x of [0, .41]) {
-    await scan(project(whole, { x, y, width: .59, height: .59 }));
+  const within = (box: Box, area: Box) => box.x + box.width / 2 >= area.x && box.x + box.width / 2 <= area.x + area.width
+    && box.y + box.height / 2 >= area.y && box.y + box.height / 2 <= area.y + area.height;
+  const excluded = () => anchors.some(anchor => anchor.label === 'matching'
+    || anchor.label === 'otherMode' && searchAreas.some(area => area.label === 'solo' && within(anchor.box, area.box)));
+  const finish = (match: CalibrationAnchors | null): CalibrationDetection => {
+    if (visual) visual.elapsedMs = visualStarted ? Date.now() - visualStarted : 0;
+    return { match, ...(visual && { visual }) };
+  };
+  try {
+    const match = await original();
+    if (match || options.visualFallback === false) return { match };
+    visual = visualEvidence(excluded() ? 'excluded-scene' : 'no-candidates');
+    if (excluded()) return finish(null);
+    check();
+    visualStarted = Date.now();
+    const search = findVisualCalibrationCandidates(frame, aspectRatio, check);
+    visual.scanPixels = search.scanPixels;
+    visual.candidates = search.candidates.map(candidate => visualCandidateMetadata(candidate, frame));
+    if (search.ambiguous) { visual.reason = 'ambiguous'; return finish(null); }
+    if (!search.pair) return finish(null);
+    const [startControl, actionsControl] = search.pair;
+    // Only ink belonging to this same-viewport pair can participate in the fallback projection.
+    const scoped = () => anchors.filter(anchor => anchor.label === 'start' ? within(anchor.box, startControl.textCrop)
+      : ['solo', 'gear', 'deploy', 'squad', 'mode'].includes(anchor.label) && within(anchor.box, actionsControl.textCrop));
+    const conflict = () => {
+      const local = scoped();
+      for (const name of ['start', 'solo', 'gear', 'squad', 'deploy'] as const) {
+        const values = local.filter(anchor => anchor.label === name);
+        if (values.some((a, index) => values.slice(index + 1).some(b => Math.abs(a.box.x + a.box.width / 2 - b.box.x - b.box.width / 2) > Math.max(a.box.width, b.box.width) * .6
+          || Math.abs(a.box.y + a.box.height / 2 - b.box.y - b.box.height / 2) > Math.max(a.box.height, b.box.height)))) return true;
+      }
+      return local.some(anchor => anchor.label === 'solo') && local.some(anchor => anchor.label === 'squad' || anchor.label === 'deploy');
+    };
+    const priorCandidates = new Map<'start' | 'actions', PreparationTextCandidate[]>();
+    for (const enlarge of [false, true]) for (const candidate of search.pair) {
+      check();
+      const local = scoped();
+      if (local.some(anchor => anchor.label === 'start' && preparationActions(local).some(action => matchingBanner(frame, anchor.box, action)))) {
+        visual.reason = 'excluded-scene'; return finish(null);
+      }
+      const present = candidate.kind === 'start' ? local.some(anchor => anchor.label === 'start')
+        : preparationActions(local).length > 0;
+      if (present) continue;
+      const found = await scan(candidate.textCrop, enlarge, 4, false, true);
+      for (const value of found) {
+        if (confirmedPreparationText(value) && priorCandidates.get(candidate.kind)?.some(prior => sameCandidate(prior, value))) {
+          anchors.push({ label: value.label, box: value.box });
+        }
+      }
+      priorCandidates.set(candidate.kind, found);
+      if (excluded()) { visual.reason = 'excluded-scene'; return finish(null); }
+      if (conflict()) { visual.reason = 'ambiguous'; return finish(null); }
+      const ready = preparation(frame, scoped());
+      if (ready) { visual.reason = null; return finish(ready); }
+    }
+    visual.reason = 'text-unconfirmed';
+    return finish(null);
+  } catch (error) {
+    if (error !== deadlineExceeded && error !== visualBudgetExceeded) throw error;
+    visual ??= visualEvidence('budget-exhausted');
+    visual.reason = 'budget-exhausted';
+    return finish(null);
   }
-  await refinePreparation();
-  const found = inventory() ?? preparation(frame, anchors);
-  if (found || anchors.some(({ label }) => label === 'matching')) return found;
-  // A stretched font can be clearer at its native pixel width than after interpolation.
-  if (anchors.some(({ label }) => label === 'gear' || label === 'squad' || label === 'solo') && !anchors.some(({ label }) => label === 'start')) {
-    await scan(project(whole, { x: 0, y: 0, width: .58, height: .58 }), false, 1);
-    await refinePreparation();
-    const ready = preparation(frame, anchors);
-    if (ready) return ready;
-  }
-  for (const box of preparationFocus(frame, anchors)) {
-    await scan(box, true);
-    await refinePreparation();
-    const ready = preparation(frame, anchors);
-    if (ready) return ready;
-  }
-  return null;
+}
+
+export async function detectCalibrationAnchors(frame: CapturedRegion, aspectRatio: string, ocr: Pick<DeltaOcrPort, 'recognizeLayout'>,
+  options: CalibrationDetectionOptions = {}): Promise<CalibrationAnchors | null> {
+  return (await detectCalibrationEvidence(frame, aspectRatio, ocr, options)).match;
 }

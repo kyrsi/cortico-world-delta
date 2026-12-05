@@ -4087,7 +4087,7 @@ import { join as join5, resolve as resolve2 } from "node:path";
 // package.json
 var package_default = {
   name: "cortico-world-delta",
-  version: "1.4.5",
+  version: "1.5.0",
   description: "\u8BA9 Coo \u53EF\u4EE5\u6309\u56FA\u5B9A\u9891\u7387\u89C2\u5BDF\u4E09\u89D2\u6D32\u7684\u51FB\u6740\u548C\u4FDD\u9669\u7BB1\u3002",
   license: "AGPL-3.0-or-later",
   repository: {
@@ -5659,7 +5659,7 @@ var DeltaWorld = class {
     if (resetRevision !== this.calibrationResetRevision || attemptId !== void 0 && !this.activeCalibrationAttempt(attemptId)) return { status: "capture-unavailable" };
     if (result.status === "source" || result.status === "identity" || result.status === "manual-preview" || result.status === "capture-unavailable") return { status: "capture-unavailable" };
     const { capture } = result;
-    if (!capture) return result.status === "ready" || result.status === "inventory-ready" ? { status: "capture-unavailable" } : { status: result.status };
+    if (!capture) return result.status === "ready" || result.status === "inventory-ready" || result.status === "visual-candidate" ? { status: "capture-unavailable" } : { status: result.status, ...result.visual && { visual: result.visual } };
     const { frame } = capture;
     if ((snapshot.displayId ? frame.display.id !== snapshot.displayId : !frame.display.primary) || this.frame && !sameCalibrationSource(this.frame, frame) || capture.jpeg.byteLength > DELTA_MAX_JPEG_BYTES) return { status: "capture-unavailable" };
     const size = jpegSize(capture.jpeg);
@@ -5676,14 +5676,25 @@ var DeltaWorld = class {
       this.calibrationPreview.sources = { loot: "detected" };
       return this.saveCalibrationSuggestion({ status: "inventory-ready", frame, expiresAt, loot: result.loot, sources: { loot: "detected" } });
     }
-    if (result.status !== "ready") return structuredClone({ status: result.status, frame, expiresAt });
+    if (result.status === "visual-candidate") return structuredClone({ status: result.status, frame, expiresAt, visual: result.visual });
+    if (result.status !== "ready") return structuredClone({ status: result.status, frame, expiresAt, ...result.visual && { visual: result.visual } });
+    const visual = result.visual ? { visual: result.visual } : {};
     const regions = calibrationRegions(frame, this.gameAspectRatio(), this.options.cfg.detection.calibration, this.lootConfig().calibration, result.anchors);
-    if (!regions) return result.anchors ? structuredClone({ status: "preparation-only", anchors: result.anchors, frame, expiresAt }) : structuredClone({ status: "unsupported-layout", frame, expiresAt });
+    if (!regions) return result.anchors ? structuredClone({ status: "preparation-only", anchors: result.anchors, frame, expiresAt, ...visual }) : structuredClone({ status: "unsupported-layout", frame, expiresAt, ...visual });
     const combat = this.options.cfg.detection.language === "en-US" ? { roi: regions.combat.roi, personalFeedbackRoi: null } : regions.combat;
     const suggestion = { ...regions, combat };
     this.calibrationPreview.regions = structuredClone(suggestion);
     this.calibrationPreview.sources = regions.sources;
-    return this.saveCalibrationSuggestion({ status: "ready", frame, nickname: null, expiresAt, ...result.anchors && { anchors: result.anchors }, ...suggestion });
+    return this.saveCalibrationSuggestion({
+      status: "ready",
+      frame,
+      nickname: null,
+      expiresAt,
+      ...result.anchors && { anchors: result.anchors },
+      ...result.assisted && { assisted: result.assisted },
+      ...visual,
+      ...suggestion
+    });
   }
   async saveCalibrationSuggestion(result) {
     try {

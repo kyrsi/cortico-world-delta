@@ -241,6 +241,9 @@
 .delta-quick-region { position: absolute; box-sizing: border-box; border: 2px solid var(--delta-region-color); pointer-events: none; }
 .delta-quick-region[data-source='preset'], .delta-quick-region[data-source='estimated'] { border-style: dashed; }
 .delta-quick-region[data-source='saved'] { border-style: dotted; }
+.delta-visual-candidate-layer { position: absolute; inset: 0; pointer-events: none; }
+.delta-visual-candidate-layer, .delta-visual-candidate-legend { --delta-region-color: var(--warn, #96743b); }
+.delta-visual-candidate { border-style: dashed; }
 .delta-quick-calibration [data-region='feed'] { --delta-region-color: #b6eaf4; }
 .delta-quick-calibration [data-region='personal'] { --delta-region-color: #f8cf7b; }
 .delta-quick-calibration [data-region='items'] { --delta-region-color: #bbefd5; }
