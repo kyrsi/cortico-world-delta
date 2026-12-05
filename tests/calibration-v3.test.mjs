@@ -90,23 +90,74 @@ test('V3 keeps matchmaking screens out of preparation calibration', async () => 
   assert.equal(await detectCalibrationAnchors(screen(), '16:9', reader({ matching: true })), null);
 });
 
-test('V3 accepts a two-player preparation button alongside the gear control', async () => {
-  for (const label of ['出发[1/2]', '出发[2/2]', '出发[1/3]']) {
-    const original = reader();
-    const ocr = { async recognizeLayout(frame) {
-      const layout = await original.recognizeLayout(frame);
-      layout.lines = layout.lines.flatMap(line => {
-        if (!line.text.startsWith('行')) return [line];
-        const { x, y, width, height } = line.box;
-        return [
-          { text: '配装', box: { x, y, width: width / 3, height } },
-          { text: label, box: { x: x + width / 2, y, width: width / 2, height } },
-        ].map(value => ({ ...value, words: [value] }));
+function squadReader({ label = '准备[2/3]', words = [label], gear = true, start = true, matching = false, reversed = false } = {}) {
+  const original = reader({ matching });
+  return { async recognizeLayout(frame) {
+    const layout = await original.recognizeLayout(frame);
+    layout.lines = layout.lines.flatMap(line => {
+      if (!line.text.startsWith('行')) return start || line.text === '正在匹配' ? [line] : [];
+      const { x, y, width, height } = line.box;
+      const gearBox = { x: x + (reversed ? width / 2 : 0), y, width: width / 3, height };
+      const button = { x: x + (reversed ? 0 : width / 2), y, width: width / 2, height };
+      let offset = 0;
+      const total = words.join('').length;
+      const tokens = words.map(text => {
+        const box = { ...button, x: button.x + button.width * offset / total, width: button.width * text.length / total };
+        offset += text.length;
+        return { text, box };
       });
-      return layout;
-    } };
+      return [
+        ...(gear ? [{ text: '配装', box: gearBox, words: [{ text: '配装', box: gearBox }] }] : []),
+        { text: words.join(''), box: button, words: tokens },
+      ];
+    });
+    return layout;
+  } };
+}
+
+test('V3 keeps existing deploy counts alongside the gear control', async () => {
+  for (const label of ['出发[1/2]', '出发[2/2]', '出发[1/3]', '出发[2/3]', '出发[3/3]', '出发[彐/引]']) {
+    const ocr = squadReader({ label });
     const result = await detectCalibrationAnchors(screen(), '16:9', ocr);
     assert.equal(result?.scene, 'preparation', label);
     assert.ok(result.actions.x > .8, label);
   }
+});
+
+test('V3 accepts exact ready labels with two-player and three-player counts', async () => {
+  for (const label of ['准备[1/2]', '准备[2/2]', '准备[1/3]', '准备[2/3]', '准备[3/3]']) {
+    const result = await detectCalibrationAnchors(screen(), '16:9', squadReader({ label }));
+    assert.equal(result?.scene, 'preparation', label);
+    assert.ok(result.actions.x > .8, label);
+  }
+});
+
+test('V3 normalizes full-width and spaced ready counts', async () => {
+  for (const label of ['准备［２／３］', '准 备 [ 1 / 2 ]', '准备（２／２）', '准备1/3']) {
+    assert.equal((await detectCalibrationAnchors(screen(), '16:9', squadReader({ label })))?.scene, 'preparation', label);
+  }
+});
+
+test('V3 joins OCR tokens for an exact ready count', async () => {
+  const words = ['准', '备', '［', '２', '／', '３', '］'];
+  assert.equal((await detectCalibrationAnchors(screen(), '16:9', squadReader({ words })))?.scene, 'preparation');
+});
+
+test('V3 rejects ready words without valid counts and does not add OCR substitutions', async () => {
+  for (const label of ['准备', '准备[]', '准备[1]', '准备[1/4]', '准备[3/2]', '准备[0/3]', '准各[1/2]', '准备[彐/3]']) {
+    assert.equal(await detectCalibrationAnchors(screen(), '16:9', squadReader({ label })), null, label);
+  }
+  for (const words of [['请', '准备', '[1/2]'], ['准备', '[1/2]', '再出发']]) {
+    assert.equal(await detectCalibrationAnchors(screen(), '16:9', squadReader({ words })), null, words.join(''));
+  }
+});
+
+test('V3 ready counts still require the start anchor and correctly ordered gear control', async () => {
+  for (const options of [{ gear: false }, { start: false }, { reversed: true }]) {
+    assert.equal(await detectCalibrationAnchors(screen(), '16:9', squadReader(options)), null, JSON.stringify(options));
+  }
+});
+
+test('V3 rejects ready counts on matchmaking screens', async () => {
+  assert.equal(await detectCalibrationAnchors(screen(), '16:9', squadReader({ matching: true })), null);
 });

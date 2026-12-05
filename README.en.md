@@ -35,6 +35,8 @@ One-click calibration shows a published PC deployment image and credits its sour
 
 When recognized text anchors produce a slightly out-of-bounds estimate, calibration attempts a bounded edge correction and checks that it still agrees with the text positions. Larger overflows and missed text still require manual selection. [Projection validation (Chinese)](documents/testing/calibration-projection.md)
 
+Squad calibration accepts Chinese “准备[n/m]” buttons beside “配装”, with valid counts for two- and three-player squads, while retaining “出发” count labels. The start label and correct button positions are still required. Low-resolution OCR errors or missed text may require manual calibration. [Label matching validation (Chinese)](documents/testing/1.4.2-v3.md#2026-12-05-准备人数文案修复)
+
 Cancel during loading stops that calibration attempt and temporarily disables retry until cancellation is confirmed. Saved regions and screen permission remain available for another attempt. A connection error appears if cancellation cannot be confirmed; completed saves are not rolled back. Close preview only closes the preview. [Cancellation validation (Chinese)](documents/testing/calibration-cancellation.md)
 
 On hosts supporting panel-unmount notifications, leaving the observer panel revokes temporary screen access for Quick setup and retains saved calibration regions. Cleanup uses the host panel-unmount notification API. Version 1.4.1 fixes cleanup requests being cancelled when leaving the page; this candidate retains that fix.
