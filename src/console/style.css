@@ -197,11 +197,27 @@
   opacity: 1;
 }
 .delta-nickname-help { font-size: 12.5px; }
-.delta-settings .delta-saved-areas {
-  display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0;
-  padding: 12px var(--delta-section-pad); border-top: 1px solid var(--delta-border);
-  border-radius: 0 0 18px 18px; background: color-mix(in srgb, var(--delta-surface) 94%, var(--delta-ink));
-}
+.delta-saved-calibration { min-width: 0; padding-block: 10px; }
+.delta-saved-calibration-heading, .delta-saved-calibration-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.delta-saved-calibration-heading > button { margin-inline-start: auto; }
+.delta-saved-calibration-title { margin: 0; color: var(--delta-ink); font-size: 13px; font-weight: 650; line-height: 1.5; }
+.delta-saved-calibration-summary { margin: 0; color: var(--delta-muted); font-size: 12px; }
+.delta-saved-calibration-channel { padding-block: 9px; border-bottom: 1px solid var(--delta-border); }
+.delta-saved-calibration-line { font-size: 13px; color: var(--delta-ink); }
+.delta-saved-calibration-line > span { color: var(--delta-muted); }
+.delta-saved-calibration-off { font-size: 12px; }
+.delta-saved-calibration [data-saved-calibration-status='compatible'] { color: var(--ok, #19815e); }
+.delta-saved-calibration [data-saved-calibration-status='invalid'] { color: var(--danger, #b45950); }
+.delta-saved-calibration-metadata { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 5px 0 0; font-size: 12px; line-height: 1.5; }
+.delta-saved-calibration-metadata > div { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; }
+.delta-saved-calibration-metadata dt { color: var(--delta-muted); }
+.delta-saved-calibration-metadata dd { margin: 0; color: var(--delta-ink); overflow-wrap: anywhere; }
+.delta-saved-calibration-image { margin-top: 6px; }
+.delta-saved-calibration-image > summary { cursor: pointer; color: var(--delta-ink); font-size: 13px; overflow-wrap: anywhere; }
+.delta-saved-calibration-confirm { margin-top: 12px; padding-inline-start: 10px; border-inline-start: 2px solid var(--danger, #b45950); }
+.delta-saved-calibration-confirm > .rowbar { margin-top: 8px; }
+.delta-saved-calibration-delete { color: var(--danger, #b45950); }
+.delta-quick-attempt > .delta-saved-calibration-title { margin-bottom: 4px; }
 @container (max-width: 700px) {
   .delta-calibration-section { grid-template-columns: minmax(0, 1fr); }
   .delta-calibration-title { margin-top: 0; }

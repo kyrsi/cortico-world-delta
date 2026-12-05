@@ -76,6 +76,10 @@ async function panel(t, { detection = {}, loot = {}, permitted = true, language 
     invoke: (method, args) => {
       requests.push(method);
       return rpc.invoke('observer', method, args);
+    }, invokeSavedCalibrationBinary: async (channel, id) => {
+      requests.push('calibrationSavedImage');
+      const result = await rpc.invoke('observer', 'calibrationSavedImage', [channel, id]);
+      return new Blob([Buffer.from(result.$binary.base64, 'base64')], { type: 'image/jpeg' });
     }, invokePreviewBinary: async frameId => {
       const result = await rpc.invoke('observer', 'detectionPreviewImage', [frameId]);
       return new Blob([Buffer.from(result.$binary.base64, 'base64')], { type: 'image/jpeg' });
@@ -114,6 +118,7 @@ async function panel(t, { detection = {}, loot = {}, permitted = true, language 
   }
   const readCfg = async () => JSON.parse(await readFile(path, 'utf8')).worlds.delta;
   return { document, el, channel, click, edit, requests, calibrationCalls, readCfg, configGroups: rpc.config,
+    invoke: (method, args = []) => rpc.invoke('observer', method, args),
     refresh: async () => { await poll(); await settle(); },
     permit: async value => { permitted = value; await poll(); await settle(); } };
 }
@@ -237,6 +242,67 @@ async function waitUntil(check, diagnostic = () => 'Expected UI state did not ap
   }
   assert.ok(check(), diagnostic());
 }
+
+const savedChannel = key => `[data-saved-calibration-channel="${key}"]`;
+const savedStatus = key => `${savedChannel(key)} [data-saved-calibration-status]`;
+const savedAction = key => `[data-saved-calibration-action="${key}"]`;
+
+test('saved calibration distinguishes missing, partial, unverified and mismatched game ratios', async t => {
+  const missing = await panel(t, { detection: { language: 'zh-CN' }, loot: { language: 'zh-CN' } });
+  await missing.click('[data-open-setup]');
+  assert.equal(missing.el('[data-saved-calibration-summary]').dataset.savedCalibrationSummary, 'missing');
+  assert.equal(missing.el(savedStatus('combat')).dataset.savedCalibrationStatus, 'missing');
+  const partial = await panel(t, { detection: { language: 'zh-CN', calibration: combatArea }, loot: { language: 'zh-CN' } });
+  await partial.click('[data-open-setup]');
+  assert.equal(partial.el('[data-saved-calibration-summary]').dataset.savedCalibrationSummary, 'partial');
+  assert.equal(partial.el(savedStatus('combat')).dataset.savedCalibrationStatus, 'pending');
+  assert.equal(partial.el('[data-saved-calibration-image="combat"]').hidden, true);
+  const changed = await panel(t, { detection: { language: 'zh-CN', calibration: { ...combatArea, gameAspectRatio: '16:9' } }, loot: { enabled: false } });
+  await changed.click('[data-open-setup]');
+  assert.equal(changed.el(savedStatus('combat')).dataset.savedCalibrationStatus, 'invalid');
+  assert.equal(changed.el('[data-saved-calibration-summary]').dataset.savedCalibrationSummary, 'invalid');
+});
+
+test('closing a successful attempt retains its independently readable saved calibration image', async t => {
+  const p = await panel(t, { detection: { language: 'zh-CN' }, loot: { language: 'zh-CN' } });
+  await p.click('[data-open-setup]');
+  await p.click('[data-calibration-action="suggest"]');
+  await waitUntil(() => p.el('[data-calibration-status]').dataset.calibrationStatus === 'saved');
+  await p.click('[data-calibration-action="cancel"]');
+  assert.equal(p.el('.delta-quick-preview').hidden, true);
+  assert.equal(p.el(savedStatus('combat')).dataset.savedCalibrationStatus, 'compatible');
+  const before = await p.readCfg();
+  await p.click('[data-saved-calibration-image="combat"] > summary');
+  await waitUntil(() => p.el('[data-saved-calibration-image="combat"] img').src.startsWith('blob:'));
+  assert.ok(p.el('[data-saved-calibration-image="combat"] img').dataset.savedCalibrationImageId);
+  assert.deepEqual(await p.readCfg(), before);
+  const imageCalls = p.requests.filter(method => method === 'calibrationSavedImage').length;
+  await p.refresh(); await p.refresh();
+  assert.equal(p.requests.filter(method => method === 'calibrationSavedImage').length, imageCalls,
+    'polling unchanged calibration does not reload its screenshot');
+});
+
+test('reset confirmation clears saved areas and the attempt preview while preserving other settings', async t => {
+  const p = await panel(t, { detection: { language: 'zh-CN', nickname: 'FixturePlayer' }, loot: { language: 'zh-CN' } });
+  await p.click('[data-open-setup]');
+  await p.click('[data-calibration-action="suggest"]');
+  await waitUntil(() => p.el('[data-calibration-status]').dataset.calibrationStatus === 'saved');
+  const before = await p.readCfg();
+  await p.click(savedAction('reset'));
+  assert.equal(p.requests.includes('calibrationReset'), false);
+  await p.click(savedAction('cancel-reset'));
+  assert.deepEqual(await p.readCfg(), before);
+  await p.click(savedAction('reset'));
+  await p.click(savedAction('confirm-reset'));
+  await waitUntil(() => p.el('[data-saved-calibration-summary]').dataset.savedCalibrationSummary === 'missing');
+  const expected = structuredClone(before);
+  expected.detection.calibration = null;
+  expected.loot.calibration = null;
+  assert.deepEqual(await p.readCfg(), expected);
+  assert.equal(p.el('.delta-quick-preview').hidden, true);
+  assert.equal(p.el('[data-saved-calibration-image="combat"]').hidden, true);
+  assert.equal(p.el('[data-saved-calibration-image="loot"]').hidden, true);
+});
 
 test('a prepared host starts directly and the same control pauses it', async t => {
   const p = await panel(t, { detection: { language: 'zh-CN', nickname: 'FixturePlayer', calibration: combatArea }, loot: { enabled: false } });

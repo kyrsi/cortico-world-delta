@@ -8,7 +8,7 @@ import type { DeltaText } from './i18n/index.ts';
 import { lootCalibrationFitsBudget } from './loot-detector.ts';
 import { validIdentityNickname } from './profile-identity.ts';
 import { captureRoi } from './roi.ts';
-import { isGameAspectRatio, type DeltaCalibration, type DeltaCalibrationApplyRequest, type DeltaCalibrationSuggestion, type DeltaDetectionConfigureRequest, type DeltaGameAspectRatio, type DeltaIntent, type DeltaKnowledgeImportRequest, type DeltaLootConfigureRequest, type DeltaPanelMethods, type DeltaQuickSetupRequest, type DeltaScreenshotRevealRequest, type DeltaSimulateRequest, type DeltaSimulationReceipt, type DeltaSpeechConfig, type DeltaState } from './protocol.ts';
+import { isGameAspectRatio, type DeltaCalibration, type DeltaCalibrationApplyRequest, type DeltaCalibrationChannel, type DeltaCalibrationSuggestion, type DeltaDetectionConfigureRequest, type DeltaGameAspectRatio, type DeltaIntent, type DeltaKnowledgeImportRequest, type DeltaLootCalibration, type DeltaLootConfigureRequest, type DeltaPanelMethods, type DeltaQuickSetupRequest, type DeltaScreenshotRevealRequest, type DeltaSimulateRequest, type DeltaSimulationReceipt, type DeltaSpeechConfig, type DeltaState } from './protocol.ts';
 import { validateSpeechConfig } from './speech.ts';
 
 export interface DeltaPanelHost {
@@ -30,7 +30,9 @@ export interface DeltaPanelHost {
   reconcile(): void;
   previewForSave(frameId: unknown): Promise<DeltaCapture | null>;
   calibrationSource(capture: DeltaCapture): { display: DeltaCalibration['display']; topologyRevision: string; gameAspectRatio: DeltaGameAspectRatio };
-  clearManualPreview(): void;
+  saveManualCalibration(channel: DeltaCalibrationChannel, calibration: DeltaCalibration | DeltaLootCalibration, capture: DeltaCapture): DeltaState;
+  savedCalibrationImage(channel: DeltaCalibrationChannel, imageId: string): Uint8Array | null;
+  resetCalibration(): DeltaState;
   beginCalibration(): string | null;
   calibrationSuggest(attemptId?: string): Promise<DeltaCalibrationSuggestion>;
   calibrationApply(request: DeltaCalibrationApplyRequest): Promise<DeltaState>;
@@ -187,6 +189,14 @@ const table = {
   }, handle: (host, [request]) => host.calibrationApply(request) },
   calibrationDismiss: { validate: (args): [string] | null => args.length === 1 && typeof args[0] === 'string' ? [args[0]] : null,
     handle: (host, [attemptId]) => host.dismissCalibration(attemptId) },
+  calibrationReset: { validate: none, handle: (host) => host.resetCalibration() },
+  calibrationSavedImage: { validate: (args): [DeltaCalibrationChannel, string] | null => args.length === 2
+    && (args[0] === 'combat' || args[0] === 'loot') && typeof args[1] === 'string' && !!args[1] && args[1].length <= 100 ? [args[0], args[1]] : null,
+    handle(host, [channel, imageId]) {
+      const bytes = host.savedCalibrationImage(channel, imageId);
+      if (!bytes) throw new Error(host.errors.imageUnavailable);
+      return jpeg(bytes);
+    } },
   detectionPreview: { validate: (args): [] | [string] | null => !args.length ? []
     : args.length === 1 && typeof args[0] === 'string' && !!args[0] ? [args[0]] : null,
     handle: (host, [frameId]) => host.detectionPreview(frameId) },
@@ -209,8 +219,7 @@ const table = {
     const calibration = { ...host.calibrationSource(preview), roi,
       ...(personalFeedbackRoi !== undefined || host.savedPersonalFeedback() ? { personalFeedbackRoi: personalFeedbackRoi ?? null } : {}) };
     if (!calibrationFitsBudget(calibration)) throw new Error(host.errors.invalidRequest);
-    host.persist({ detection: { calibration } });
-    host.clearManualPreview(); host.reconcile(); return host.state();
+    return host.saveManualCalibration('combat', calibration, preview);
   } },
   lootConfigure: { validate: lootRequest, handle(host, [request]) {
     host.persist({ loot: { enabled: request.enabled, language: request.language, sensitivity: request.sensitivity } });
@@ -221,8 +230,7 @@ const table = {
     if (!preview) throw new Error(host.errors.invalidRequest);
     const calibration = { ...host.calibrationSource(preview), itemsRoi, contextRoi };
     if (!lootCalibrationFitsBudget(calibration)) throw new Error(host.errors.invalidRequest);
-    host.persist({ loot: { calibration } });
-    host.clearManualPreview(); host.reconcile(); return host.state();
+    return host.saveManualCalibration('loot', calibration, preview);
   } },
 } satisfies { [M in keyof DeltaPanelMethods]: Entry<M> };
 

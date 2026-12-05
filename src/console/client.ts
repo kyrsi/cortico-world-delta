@@ -13,6 +13,7 @@ const bundle: WebUiClientBundle = {
           invoke: (method, args) => ctx.invoke(method, args),
           invokeBinary: (id, part) => ctx.invokeBinary('eventImage', [id, part]),
           invokePreviewBinary: (frameId) => ctx.invokeBinary('detectionPreviewImage', [frameId]),
+          invokeSavedCalibrationBinary: (channel, id) => ctx.invokeBinary('calibrationSavedImage', [channel, id]),
           availability: async () => {
             const response = await fetch('/api/webui/manifest', { signal: ctx.signal, headers: { 'x-cortico-language': ctx.language } });
             const manifest = await response.json() as WebUiManifest & { error?: string };

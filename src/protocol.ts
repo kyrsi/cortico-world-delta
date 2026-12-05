@@ -223,6 +223,14 @@ export interface DeltaEvent {
   dropReason: DeltaDropReason | null;
 }
 
+export type DeltaCalibrationChannel = 'combat' | 'loot';
+export interface DeltaSavedCalibrationState {
+  /** Compatibility describes screen geometry, not recognition of the current game scene. */
+  status: 'missing' | 'pending' | 'compatible' | 'invalid';
+  reason: DeltaStartupCalibrationState['reason'];
+  image: { id: string; frame: CuaFrame; savedAt: string } | null;
+}
+
 export interface DeltaState {
   generation: number;
   intent: DeltaIntent;
@@ -245,6 +253,7 @@ export interface DeltaState {
   detection: DeltaDetectionState;
   loot: DeltaLootState;
   startupCheck: DeltaStartupCheck;
+  savedCalibration?: Record<DeltaCalibrationChannel, DeltaSavedCalibrationState>;
   speech: DeltaSpeechState;
   knowledge: DeltaKnowledgeState;
   actions: { start: boolean; pause: boolean; stop: boolean; simulate: boolean };
@@ -281,6 +290,8 @@ export interface DeltaPanelMethods {
   calibrationAspectRatioConfigure: { args: [ratio: DeltaGameAspectRatio]; result: DeltaState };
   calibrationApply: { args: [request: DeltaCalibrationApplyRequest]; result: DeltaState };
   calibrationDismiss: { args: [attemptId: string]; result: DeltaState };
+  calibrationSavedImage: { args: [channel: DeltaCalibrationChannel, imageId: string]; result: { $binary: { mime: 'image/jpeg'; base64: string } } };
+  calibrationReset: { args: []; result: DeltaState };
   detectionPreview: { args: [] | [calibrationFrameId: string]; result: CuaFrame };
   detectionPreviewImage: { args: [frameId: string]; result: { $binary: { mime: 'image/jpeg'; base64: string } } };
   revealScreenshot: { args: [request: DeltaScreenshotRevealRequest]; result: Record<string, never> };

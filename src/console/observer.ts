@@ -2,7 +2,7 @@
 import type { CuaDisplay, CuaFrame } from 'cortico-world-desktop-pet';
 import type { Language } from 'cortico/core/language.ts';
 import type { WebUi } from 'cortico/web/shared/client-panel.ts';
-import type { DeltaEvent, DeltaGameLanguage, DeltaKind, DeltaLootSensitivity, DeltaPanelMethods, DeltaRoi, DeltaSpeechConfig, DeltaState } from '../protocol.ts';
+import type { DeltaCalibrationChannel, DeltaEvent, DeltaGameLanguage, DeltaKind, DeltaLootSensitivity, DeltaPanelMethods, DeltaRoi, DeltaSpeechConfig, DeltaState } from '../protocol.ts';
 import { DEFAULT_GAME_ASPECT_RATIO, sameDeltaDisplay } from '../protocol.ts';
 import { observerText } from './strings.ts';
 import { detectionText } from './strings-detection.ts';
@@ -13,6 +13,8 @@ import { dashboardText } from './strings-dashboard.ts';
 import { captureText } from './strings-capture.ts';
 import { captureSourcePicker } from './capture-source.ts';
 import { quickCalibrationView } from './quick-calibration.ts';
+import { savedCalibrationState, savedCalibrationView } from './saved-calibration.ts';
+import { savedCalibrationText } from './strings-saved-calibration.ts';
 import { quickSetup, setupIssues, type SetupField } from './quick-setup.ts';
 import { setupText } from './strings-setup.ts';
 import { identityCalibration } from './identity-calibration.ts';
@@ -31,6 +33,7 @@ export interface ObserverViewContext {
   invoke<M extends keyof DeltaPanelMethods>(method: M, args: DeltaPanelMethods[M]['args'], signal?: AbortSignal): Promise<DeltaPanelMethods[M]['result']>;
   invokeBinary(eventId: string, part: 'full' | 'crop', signal: AbortSignal): Promise<Blob>;
   invokePreviewBinary(frameId: string, signal: AbortSignal): Promise<Blob>;
+  invokeSavedCalibrationBinary?(channel: DeltaCalibrationChannel, id: string, signal: AbortSignal): Promise<Blob>;
   availability(): Promise<ObserverAvailability>;
 }
 
@@ -51,6 +54,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   const D = detectionText(ctx.language);
   const L = lootText(ctx.language);
   const C = startupText(ctx.language);
+  const savedText = savedCalibrationText(ctx.language);
   const P = companionText(ctx.language);
   const V = dashboardText(ctx.language);
   const Q = setupText(ctx.language);
@@ -143,8 +147,28 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     return value.detection.config.nickname;
   }, updateControls, refreshState);
   let calibrationCancellation: Promise<void> = Promise.resolve();
+  const savedCalibration = savedCalibrationView({
+    ui, signal, language: ctx.language, onChange: updateControls,
+    image: async (channel, id, requestSignal) => {
+      if (ctx.invokeSavedCalibrationBinary) return ctx.invokeSavedCalibrationBinary(channel, id, requestSignal);
+      const { $binary } = await ctx.invoke('calibrationSavedImage', [channel, id], requestSignal);
+      return new Blob([Uint8Array.from(atob($binary.base64), value => value.charCodeAt(0))], { type: $binary.mime });
+    },
+    reset: async () => {
+      if (!state || busy || signal.aborted) return;
+      const expected = ++generation;
+      busy = true; updateControls();
+      try {
+        const value = await invoke('calibrationReset');
+        if (!signal.aborted && expected === generation) {
+          appliedRead = ++stateRead;
+          clearCalibration(); quickCalibration.reset(); render(value);
+        }
+      } finally { busy = false; if (!signal.aborted) updateControls(); }
+    },
+  });
   const quickCalibration = quickCalibrationView({
-    ui, signal, language: ctx.language, panel: sheet.el, identity: identity.element, screenshots,
+    ui, signal, language: ctx.language, panel: sheet.el, identity: identity.element, savedCalibration: savedCalibration.element, screenshots,
     suggest: async (previewSignal) => {
       generation++;
       previewSignal.throwIfAborted();
@@ -752,13 +776,14 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       : captureIssue !== 'view-disabled' && captureIssue !== 'observation-disabled' && captureIssue !== 'view-permission');
     const calibrationDisplay = state?.calibrationDisplayId || state?.configuredDisplayId || '';
     const identitySource = captureAllowed && state ? JSON.stringify([state.captureMode, calibrationDisplay, state.startupCheck.source?.topologyRevision]) : null;
-    identity.update(active ? state?.detection.config.nickname : undefined, identitySource, busy || calibrationBusy || quickCalibration.locked(),
+    identity.update(active ? state?.detection.config.nickname : undefined, identitySource, busy || calibrationBusy || quickCalibration.locked() || savedCalibration.pending(),
       state?.identityDebug);
-    quickCalibration.update(captureAllowed, busy || calibrationBusy || identity.pending(), state?.calibrationHotkey, state ? {
+    quickCalibration.update(captureAllowed, busy || calibrationBusy || identity.pending() || savedCalibration.pending(), state?.calibrationHotkey, state ? {
       displayId: calibrationDisplay, topologyRevision: state.startupCheck.source?.topologyRevision,
       gameAspectRatio: state.gameAspectRatio, combat: state.detection.config.calibration, loot: state.loot.config.calibration,
     } : undefined, (standalone && (!state?.calibrationHotkey || !!state.calibrationDisplayId)) || state?.captureMode === 'unsupported');
-    const locked = busy || quickCalibration.locked() || identity.pending();
+    savedCalibration.update(active ? state : null, busy || calibrationBusy || quickCalibration.locked() || identity.pending());
+    const locked = busy || quickCalibration.locked() || identity.pending() || savedCalibration.pending();
     picker.update(state, locked, choosingObservationScreen ? 'observe' : !setup.element.hidden ? 'calibration' : 'closed');
     setup.update(state, locked, standalone && !captureAllowed, picker.displayInfo());
     speechEnabled.input.disabled = speechProbability.disabled = speechCooldown.disabled = speechStyle.disabled = locked || !active;
@@ -800,14 +825,14 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       play.setAttribute('aria-label', pausing ? S.pause : attention ? `${S.start} · ${attention}` : S.start);
       play.title = play.getAttribute('aria-label')!;
     }
-    play.disabled = (pausing ? busy : locked) || !active || state?.captureMode === 'unsupported'
+    play.disabled = (pausing ? busy || savedCalibration.pending() : locked) || !active || state?.captureMode === 'unsupported'
       || (!pausing && !standalone && !state?.actions.start && !mayConfigure);
     configureSetup.disabled = statusJump.disabled = !active || locked;
     stop.hidden = !pendingGrant && !state?.actions.stop;
-    stop.disabled = !pendingGrant && (busy || !active || !state?.actions.stop);
+    stop.disabled = savedCalibration.pending() || (!pendingGrant && (busy || !active || !state?.actions.stop));
     simulate.disabled = locked || !active || !state?.actions.simulate;
     kind.disabled = simulate.disabled;
-    refresh.disabled = busy || quickCalibration.pending() || polling;
+    refresh.disabled = busy || quickCalibration.pending() || savedCalibration.pending() || polling;
     const event = latest();
     for (const slot of imageSlots) slot.button.disabled = locked || slot.busy || !active || state?.phase !== 'running' || !event
       || event.status === 'dropped' || event.generation !== state.generation || Date.parse(event.validUntil) <= Date.now();
@@ -923,8 +948,9 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     setText(detectionStatus, value.detection.phase === 'ready' ? V.watchCombat : D.phases[value.detection.phase]);
     detectionStatus.dataset.detectionPhase = value.detection.phase;
     setText(detectionReason, value.detection.reason ? D.reasons[value.detection.reason] : '');
-    const calibrated = value.detection.config.calibration && !['source-changed', 'calibration-required', 'roi-too-large'].includes(value.detection.reason ?? '');
-    setText(calibrationStatus, calibrated ? `${D.calibrated} ${value.detection.config.calibration?.personalFeedbackRoi ? D.personalSaved : D.personalAbsent}` : D.uncalibrated);
+    const combatCalibration = savedCalibrationState(value, 'combat');
+    setText(calibrationStatus, [savedText.statuses[combatCalibration.status],
+      combatCalibration.status === 'missing' ? '' : value.detection.config.calibration?.personalFeedbackRoi ? D.personalSaved : D.personalAbsent].filter(Boolean).join(' '));
     for (const { key, value: element } of diagnosticValues) {
       setText(element, key === 'engine' ? value.detection.engine ?? D.noEngine : key === 'languages'
         ? value.detection.availableLanguages.join(', ') || D.noEngine : String(value.detection[key]));
@@ -936,8 +962,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     setText(lootReason, lootStateReason === 'language-conflict' ? L.languageConflict : lootStateReason === 'roi-too-large' ? L.limits
       : lootStateReason === 'calibration-required' ? L.uncalibrated : lootStateReason ? D.reasons[lootStateReason] : '');
     setText(lootScene, `${L.scene} · ${L.scenes[value.loot.scene ?? 'unknown']}`);
-    const lootCalibrated = value.loot.config.calibration && !['source-changed', 'calibration-required', 'roi-too-large'].includes(lootStateReason ?? '');
-    setText(lootCalibrationStatus, lootCalibrated ? L.calibrated : L.uncalibrated);
+    setText(lootCalibrationStatus, savedText.statuses[savedCalibrationState(value, 'loot').status]);
     for (const { key, value: element } of lootDiagnosticValues) {
       setText(element, key === 'engine' ? value.loot.engine ?? D.noEngine : key === 'languages'
         ? value.loot.availableLanguages.join(', ') || D.noEngine : String(value.loot[key]));
@@ -1010,7 +1035,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     if (!signal.aborted && expectedGeneration === generation && read >= appliedRead) { appliedRead = read; render(value); }
   }
   async function refreshState(): Promise<void> {
-    if (polling || busy || quickCalibration.pending() || signal.aborted) return;
+    if (polling || busy || quickCalibration.pending() || savedCalibration.pending() || signal.aborted) return;
     polling = true;
     const expected = generation;
     updateControls();

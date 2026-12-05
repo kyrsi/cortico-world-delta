@@ -13,6 +13,7 @@ import { startupText } from './strings-startup.ts';
 import { observerText } from './strings.ts';
 import type { ScreenshotMenu } from './screenshot-menu.ts';
 import { calibrationGuide } from './calibration-guide.ts';
+import { savedCalibrationText } from './strings-saved-calibration.ts';
 
 type Suggestion = Extract<DeltaCalibrationSuggestion, { status: 'ready' | 'inventory-ready' | 'preparation-only' }>;
 type Failure = Exclude<DeltaCalibrationSuggestion['status'], Suggestion['status']> | 'source-changed' | 'expired' | 'failed' | 'cancel-failed';
@@ -29,6 +30,7 @@ interface QuickCalibrationContext {
   signal: AbortSignal;
   panel: HTMLElement;
   identity: HTMLElement;
+  savedCalibration: HTMLElement;
   screenshots: ScreenshotMenu;
   suggest(signal: AbortSignal): Promise<DeltaCalibrationSuggestion>;
   cancelPending(): Promise<void>;
@@ -82,10 +84,6 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
   status.setAttribute('role', 'status');
   const instructions = calibrationHint(ui, start, I.team, 'delta-team-hint');
   const guide = calibrationGuide(ui, language);
-  const savedAreas = ui.h('footer', 'delta-saved-areas delta-note');
-  savedAreas.setAttribute('role', 'status');
-  const combatSummary = ui.h('span'), lootSummary = ui.h('span');
-  savedAreas.append(combatSummary, lootSummary);
   const enable = ui.h('p', 'delta-note', T.enable);
   const manual = ui.button(dashboardText(language).calibration, { size: 'sm', onClick: async () => {
     const frameId = expiresAtMs > Date.now() ? previewFrameId ?? undefined : undefined;
@@ -141,10 +139,10 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
   const preset = ui.h('p', 'delta-note');
   preview.append(captureCaption, previewSurface, legend, preset);
   const attempt = ui.h('div', 'delta-quick-attempt');
-  attempt.append(status, enable, preview, actions);
-  body.append(heading, instructions, ratioHint, guide, attempt);
+  attempt.append(ui.h('h5', 'delta-saved-calibration-title', savedCalibrationText(language).attempt), status, enable, preview, actions);
+  body.append(heading, instructions, ratioHint, ctx.savedCalibration, guide, attempt);
   area.append(title, body);
-  element.append(area, ctx.identity, savedAreas);
+  element.append(area, ctx.identity);
 
   let stage: Stage = 'idle';
   let allowed = false, blocked = false, ratioBusy = false, cancelling = false, expiresAtMs = 0;
@@ -405,22 +403,23 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
     start.focus();
     return true;
   }
-  return { element, locked, pending, focusStart, update(enabled: boolean, isBusy: boolean, hotkey?: Hotkey, source?: CaptureSource, unavailable = false) {
+  return { element, locked, pending, focusStart, reset() {
+    forgetHotkeyAttempt(false);
+    finish('idle');
+  }, update(enabled: boolean, isBusy: boolean, hotkey?: Hotkey, source?: CaptureSource, unavailable = false) {
     allowed = enabled;
     blocked = isBusy;
     updateShortcut(hotkey, unavailable);
     const sourceChanged = source && captureSource && (source.displayId !== captureSource.displayId
       || (source.topologyRevision && captureSource.topologyRevision && source.topologyRevision !== captureSource.topologyRevision));
     const ratioChanged = captureSource && source && captureSource.gameAspectRatio !== source.gameAspectRatio;
+    const savedChanged = captureSource && source && JSON.stringify([captureSource.combat, captureSource.loot]) !== JSON.stringify([source.combat, source.loot]);
     captureSource = source;
-    savedAreas.hidden = !source;
-    const combat = source?.combat ? [I.saved, D.feed, source.combat.personalFeedbackRoi ? T.personal : ''].filter(Boolean).join(' · ') : startup.statuses.missing;
-    const loot = source?.loot ? [I.saved, L.items, L.context].join(' · ') : startup.statuses.missing;
-    const combatStatus = `${startup.combat} · ${combat}`, lootStatus = `${startup.loot} · ${loot}`;
-    if (combatSummary.textContent !== combatStatus) combatSummary.textContent = combatStatus;
-    if (lootSummary.textContent !== lootStatus) lootSummary.textContent = lootStatus;
     if (!ratioBusy) ratio.value = source?.gameAspectRatio ?? DEFAULT_GAME_ASPECT_RATIO;
-    if (ratioChanged && (locked() || previewFrameId) && stage !== 'saving') {
+    if (savedChanged && stage === 'saved') {
+      forgetHotkeyAttempt(false);
+      finish('idle');
+    } else if (ratioChanged && (locked() || previewFrameId) && stage !== 'saving') {
       forgetHotkeyAttempt(false);
       finish('idle');
     } else if ((!enabled || sourceChanged) && (locked() || previewFrameId) && stage !== 'saving') {
