@@ -5,7 +5,7 @@
 <h1 align="center">三角洲观察</h1>
 <p align="center">让 Coo 可以按固定频率观察三角洲的击杀和保险箱。</p>
 <p align="center">简体中文 · <a href="README.en.md" lang="en">English</a></p>
-<p align="center"><code>1.5.0</code> · <code>Windows</code> · <code>Cortico World API 6</code> · <a href="LICENSE">AGPL-3.0-or-later</a></p>
+<p align="center"><code>1.6.0</code> · <code>Windows</code> · <code>Cortico World API 6</code> · <a href="LICENSE">AGPL-3.0-or-later</a></p>
 <p align="center"><a href="#宿主兼容性">宿主兼容性</a>　·　<a href="#安装">安装</a>　·　<a href="#第一次观察">第一次观察</a>　·　<a href="#让-coo-怎么说">回应设置</a>　·　<a href="#开发">开发</a></p>
 
 **Game observer** 是一个可独立安装的 Coopanion World 扩展。它在后台查看你选定的显示器，用本机的 Windows OCR 读取战斗提示，在背包、搜刮或容器画面中寻找红色物品格。事件附带当时的画面，Coo 可以沿用自己的口吻接一句。游戏在屏幕 2 时，桌宠和气泡可以留在原来的位置。
@@ -17,7 +17,7 @@
 
 ## 安装
 
-当前为 1.5.0 本地候选版本，尚未发布到 npm。V4-A 在文字识别失败后寻找控件候选，再从同一截图局部补读；只有确认文字并通过现有投影检查才自动保存。仅找到候选时显示虚线框和「尚未保存」，可沿用同图手动设置区域。当前网图回放已验证候选与拒绝保存边界，尚未证明新增自动恢复效果，低清漏读仍需手动校准。「读取屏幕」与「开始观察」保持独立，保留已保存状态、对应截图和清空入口。[1.5.0 候选版本说明](documents/releases/1.5.0.md) · [验证与限制](documents/testing/v4-visual-localization.md)
+当前为 1.6.0 候选版本，尚未发布到 npm。V4-A 在文字识别失败后寻找控件候选，再从同一截图局部补读；只有确认文字并通过现有投影检查才自动保存。仅找到候选时显示虚线框和「尚未保存」，可沿用同图手动设置区域。当前网图回放已验证候选与拒绝保存边界，尚未证明新增自动恢复效果，低清漏读仍需手动校准。「读取屏幕」与「开始观察」保持独立，保留已保存状态、对应截图和清空入口。[1.6.0 候选版本说明](documents/releases/1.6.0.md) · [验证与限制](documents/testing/v4-visual-localization.md)
 
 1. 解压本地试用包，在高级模式「扩展 → 从本地安装」选择含 `package.json`、`describe.json` 和 `dist` 的目录，并长期保留该目录。源码目录须先运行 `npm run build`。
 2. 按提示重启，在「我的 World」激活「三角洲观察」，然后打开「运行状态」。
