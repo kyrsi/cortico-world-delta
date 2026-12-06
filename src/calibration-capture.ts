@@ -1,6 +1,7 @@
 import type { CapturedRegion } from 'cortico-world-desktop-pet/capture';
 import { CALIBRATION_SOURCE_PROBE, sameCalibrationSource, supportsPreparation } from './calibration.ts';
-import { detectCalibrationAnchors } from './calibration-anchors.ts';
+import { detectCalibrationEvidence } from './calibration-anchors.ts';
+import { visualEvidence } from './calibration-visual.ts';
 import { recognizeProfile } from './profile-recognition.ts';
 import type { CalibrationWorkerRequest, CalibrationWorkerResult, DeltaCapture, DeltaFrameSource, IdentityProgressSink } from './engine-ipc.ts';
 import { encodeIdentityFrame } from './identity-debug-png.ts';
@@ -24,17 +25,20 @@ function hasMatchingBanner(region: CapturedRegion): boolean {
   return green >= 42;
 }
 
-async function analyzeCapture(request: CalibrationWorkerRequest, region: CapturedRegion, capture: DeltaCapture): Promise<CalibrationWorkerResult> {
-  if (supportsPreparation(region) && hasMatchingBanner(region)) return { status: 'scene-unrecognized', capture };
+async function analyzeCapture(request: CalibrationWorkerRequest, region: CapturedRegion, capture: DeltaCapture, deadline: number): Promise<CalibrationWorkerResult> {
+  if (supportsPreparation(region) && hasMatchingBanner(region)) return { status: 'scene-unrecognized', capture, visual: visualEvidence('excluded-scene') };
   try {
     const language = request.language || 'zh-CN';
     const ocr = await createOcr(language);
     try {
       if (!ocr.language) return { status: 'ocr-unavailable', capture };
-      const match = await detectCalibrationAnchors(region, request.gameAspectRatio ?? DEFAULT_GAME_ASPECT_RATIO, ocr);
+      const detection = await detectCalibrationEvidence(region, request.gameAspectRatio ?? DEFAULT_GAME_ASPECT_RATIO, ocr, { deadline });
+      const { match, visual } = detection;
       if (match?.scene === 'inventory') return { status: 'inventory-ready', capture, loot: match.loot };
-      if (match?.scene === 'preparation') return { status: 'ready', capture, anchors: { start: match.start, actions: match.actions } };
-      return { status: 'scene-unrecognized', capture };
+      if (match?.scene === 'preparation') return { status: 'ready', capture, anchors: { start: match.start, actions: match.actions },
+        ...(visual && { assisted: 'visual', visual }) };
+      if (visual?.reason === 'text-unconfirmed') return { status: 'visual-candidate', capture, visual };
+      return { status: 'scene-unrecognized', capture, ...(visual && { visual }) };
     } finally { await ocr.close(); }
   } catch { return { status: 'ocr-unavailable', capture }; }
 }
@@ -82,6 +86,7 @@ async function readProfile(region: CapturedRegion, language: DeltaGameLanguage, 
 export async function runCalibrationCapture(request: CalibrationWorkerRequest, sink?: IdentityProgressSink): Promise<CalibrationWorkerResult> {
   // Preparation allows 60 seconds including OCR cold start and local re-reads; identity keeps its 25-second parent deadline.
   const identityDeadline = Date.now() + 20_000;
+  const calibrationDeadline = Date.now() + 60_000;
   let source: DeltaFrameSource | undefined;
   const identity = request.kind === 'identity-suggest';
   const progress: IdentityProgressSink | undefined = identity && sink ? event => {
@@ -127,7 +132,7 @@ export async function runCalibrationCapture(request: CalibrationWorkerRequest, s
     if (!sameCalibrationSource(probe, capture.frame) || !sameCalibrationSource(probe, region)
       || capture.frame.capturedAt !== region.capturedAt || capture.jpeg.byteLength > DELTA_MAX_JPEG_BYTES) return { status: 'capture-unavailable' };
     const result = region.width === width && region.height === height && region.bgra.byteLength === width * height * 4
-      ? await analyzeCapture(request, region, capture) : { status: 'unsupported-layout' as const, capture };
+      ? await analyzeCapture(request, region, capture, calibrationDeadline) : { status: 'unsupported-layout' as const, capture };
     const current = await source.captureRoi(request.displayId, CALIBRATION_SOURCE_PROBE);
     if (!sameCalibrationSource(current, capture.frame)) return { status: 'capture-unavailable' };
     return result;

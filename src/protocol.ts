@@ -85,6 +85,21 @@ export interface DeltaCalibrationRegions {
   loot: { itemsRoi: DeltaRoi; contextRoi: DeltaRoi };
 }
 export interface DeltaPreparationAnchors { start: DeltaRoi; actions: DeltaRoi }
+export interface DeltaCalibrationVisualCandidate {
+  kind: 'start' | 'actions';
+  /** All boxes use normalized full-frame coordinates. Control boxes are never projection anchors. */
+  viewport: DeltaRoi;
+  controlBox: DeltaRoi;
+  textCrop: DeltaRoi;
+}
+export interface DeltaCalibrationVisualEvidence {
+  candidates: DeltaCalibrationVisualCandidate[];
+  reason: 'text-unconfirmed' | 'ambiguous' | 'budget-exhausted' | 'no-candidates' | 'excluded-scene' | null;
+  ocrCalls: number;
+  ocrPixels: number;
+  scanPixels: number;
+  elapsedMs: number;
+}
 export type DeltaPreparationRegionSource = 'preset' | 'saved' | 'estimated';
 export type DeltaCalibrationDiagnostic = 'unsupported-layout' | 'scene-unrecognized' | 'ocr-unavailable';
 export type DeltaCalibrationFailure = DeltaCalibrationDiagnostic | 'capture-unavailable';
@@ -94,11 +109,14 @@ export type DeltaCalibrationSuggestion = ({ status: 'ready'; frame: CuaFrame; ex
   /** @deprecated Retained as null for older calibration panels. */
   nickname: string | null;
   anchors?: DeltaPreparationAnchors;
+  assisted?: 'visual';
+  visual?: DeltaCalibrationVisualEvidence;
   sources: { combat: DeltaPreparationRegionSource; loot: DeltaPreparationRegionSource } } & DeltaCalibrationRegions)
   | { status: 'inventory-ready'; frame: CuaFrame; expiresAt: string; loot: DeltaCalibrationRegions['loot']; sources: { loot: 'detected' } }
-  | { status: 'preparation-only'; frame: CuaFrame; expiresAt: string; anchors: DeltaPreparationAnchors }
+  | { status: 'preparation-only'; frame: CuaFrame; expiresAt: string; anchors: DeltaPreparationAnchors; visual?: DeltaCalibrationVisualEvidence }
+  | { status: 'visual-candidate'; frame: CuaFrame; expiresAt: string; visual: DeltaCalibrationVisualEvidence }
   | { status: 'save-failed'; frame: CuaFrame; expiresAt: string }
-  | ({ status: DeltaCalibrationDiagnostic } & ({ frame: CuaFrame; expiresAt: string } | { frame?: never; expiresAt?: never }))
+  | ({ status: DeltaCalibrationDiagnostic; visual?: DeltaCalibrationVisualEvidence } & ({ frame: CuaFrame; expiresAt: string } | { frame?: never; expiresAt?: never }))
   | { status: 'capture-unavailable'; frame?: never; expiresAt?: never };
 export interface DeltaCalibrationApplyRequest extends Partial<DeltaCalibrationRegions> {
   frameId: string;
@@ -223,6 +241,14 @@ export interface DeltaEvent {
   dropReason: DeltaDropReason | null;
 }
 
+export type DeltaCalibrationChannel = 'combat' | 'loot';
+export interface DeltaSavedCalibrationState {
+  /** Compatibility describes screen geometry, not recognition of the current game scene. */
+  status: 'missing' | 'pending' | 'compatible' | 'invalid';
+  reason: DeltaStartupCalibrationState['reason'];
+  image: { id: string; frame: CuaFrame; savedAt: string } | null;
+}
+
 export interface DeltaState {
   generation: number;
   intent: DeltaIntent;
@@ -245,6 +271,7 @@ export interface DeltaState {
   detection: DeltaDetectionState;
   loot: DeltaLootState;
   startupCheck: DeltaStartupCheck;
+  savedCalibration?: Record<DeltaCalibrationChannel, DeltaSavedCalibrationState>;
   speech: DeltaSpeechState;
   knowledge: DeltaKnowledgeState;
   actions: { start: boolean; pause: boolean; stop: boolean; simulate: boolean };
@@ -268,6 +295,7 @@ export interface DeltaPanelMethods {
   start: { args: []; result: DeltaState };
   listStandaloneDisplays: { args: []; result: CuaDisplay[] };
   prepareCalibration: { args: [displayId: string]; result: DeltaState };
+  grantStandalone: { args: [displayId: string]; result: DeltaState };
   cancelCalibration: { args: []; result: DeltaState };
   quickSetupConfigure: { args: [request: DeltaQuickSetupRequest]; result: DeltaState };
   startStandalone: { args: [displayId: string]; result: DeltaState };
@@ -276,10 +304,13 @@ export interface DeltaPanelMethods {
   simulate: { args: [request: DeltaSimulateRequest]; result: DeltaSimulationReceipt };
   eventImage: { args: [eventId: string, image: 'full' | 'crop']; result: { $binary: { mime: 'image/jpeg'; base64: string } } };
   detectionConfigure: { args: [request: DeltaDetectionConfigureRequest]; result: DeltaState };
-  calibrationSuggest: { args: []; result: DeltaCalibrationSuggestion };
+  calibrationBegin: { args: []; result: string | null };
+  calibrationSuggest: { args: [] | [attemptId: string]; result: DeltaCalibrationSuggestion };
   calibrationAspectRatioConfigure: { args: [ratio: DeltaGameAspectRatio]; result: DeltaState };
   calibrationApply: { args: [request: DeltaCalibrationApplyRequest]; result: DeltaState };
   calibrationDismiss: { args: [attemptId: string]; result: DeltaState };
+  calibrationSavedImage: { args: [channel: DeltaCalibrationChannel, imageId: string]; result: { $binary: { mime: 'image/jpeg'; base64: string } } };
+  calibrationReset: { args: []; result: DeltaState };
   detectionPreview: { args: [] | [calibrationFrameId: string]; result: CuaFrame };
   detectionPreviewImage: { args: [frameId: string]; result: { $binary: { mime: 'image/jpeg'; base64: string } } };
   revealScreenshot: { args: [request: DeltaScreenshotRevealRequest]; result: Record<string, never> };

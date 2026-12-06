@@ -5,7 +5,7 @@
 <h1 align="center">Game observer</h1>
 <p align="center">Let Coo check kill notifications and the safe box in Delta Force at regular intervals.</p>
 <p align="center"><a href="README.md" lang="zh-CN">简体中文</a> · English</p>
-<p align="center"><code>1.4.2</code> · <code>Windows</code> · <code>Cortico World API 6</code> · <a href="LICENSE">AGPL-3.0-or-later</a></p>
+<p align="center"><code>1.6.0</code> · <code>Windows</code> · <code>Cortico World API 6</code> · <a href="LICENSE">AGPL-3.0-or-later</a></p>
 
 Game observer watches the monitor you select, reads combat notifications with Windows OCR and looks for red-tier loot candidates in inventory and container grids. Coo can react to an event with its screenshot and your own game notes. Your pet can stay on one monitor while you play on another.
 
@@ -16,7 +16,7 @@ Game observer watches the monitor you select, reads combat notifications with Wi
 
 ## Install
 
-This unpublished 1.4.2 candidate retains the npm 1.4.1 unmount-cleanup fix and credited PC example. V3 calibration adds regional scans, partial-text candidates, local re-reading and two-player squad support. If recognition fails, manual selection uses the same captured image. Automatic calibration passed on a 1920×1080 squad-image replay; the original low-resolution solo image still needs manual selection. Use the local installation steps below. [1.4.2 candidate notes](documents/releases/1.4.2.md)
+This unpublished 1.6.0 candidate includes V4-A: when text recognition fails, visual control candidates guide bounded local OCR on the same screenshot. Automatic saving still requires confirmed text and the existing projection checks. Unconfirmed candidates appear as dashed boxes with an explicit unsaved state and a same-image manual selection option. Image replay validates candidate handling and save rejection, but has not demonstrated additional automatic recovery; low-resolution text still needs manual calibration. Read screen and Start observation remain separate, with saved calibration status, images and reset controls retained. [1.6.0 candidate notes](documents/releases/1.6.0.md) · [Validation and limits](documents/testing/v4-visual-localization.md)
 
 1. Extract the local trial package and use advanced mode **Extensions → Install from local directory**. Select the folder containing `package.json`, `describe.json` and `dist`, and keep it in place. Run `npm run build` first when installing from source.
 2. Restart when prompted, activate **Game observer** under **My Worlds** and open the observer panel.
@@ -33,7 +33,15 @@ Calibration has been replayed on 16:9 and 16:10 imagery. Native 4:3 remains unve
 
 One-click calibration shows a published PC deployment image and credits its source. Reference boxes are drawn on that image. Check the actual regions in the captured preview. The saved marker and preview remain visible; closing the preview retains the saved regions.
 
-On hosts supporting panel-unmount notifications, leaving the observer panel revokes temporary screen access for Quick setup and retains saved calibration regions. Cleanup uses the host panel-unmount notification API. Version 1.4.1 fixes cleanup requests being cancelled when leaving the page; this candidate retains that fix.
+When recognized text anchors produce a slightly out-of-bounds estimate, calibration attempts a bounded edge correction and checks that it still agrees with the text positions. Larger overflows and missed text still require manual selection. [Projection validation (Chinese)](documents/testing/calibration-projection.md)
+
+Squad calibration accepts Chinese “准备[n/m]” buttons beside “配装”, with valid counts for two- and three-player squads, while retaining “出发” count labels. The start label and correct button positions are still required. Low-resolution OCR errors or missed text may require manual calibration. [Label matching validation (Chinese)](documents/testing/1.4.2-v3.md#2026-12-05-准备人数文案修复)
+
+Cancel during loading stops that calibration attempt and temporarily disables retry until cancellation is confirmed. Saved regions and screen permission remain available for another attempt. A connection error appears if cancellation cannot be confirmed; completed saves are not rolled back. Close preview only closes the preview. [Cancellation validation (Chinese)](documents/testing/calibration-cancellation.md)
+
+Saved calibration shows combat and item regions separately, including the latest available display geometry check. Expand View saved image to inspect the corresponding screenshot, save time and region overlays, including after reopening or restarting. Legacy calibration without an image is identified explicitly. Clear calibration requires confirmation and removes both region sets and their images while retaining other settings. Geometry compatibility does not verify the game scene or recognition accuracy. [Usage and validation (Chinese)](documents/testing/saved-calibration.md)
+
+Read screen allows access to the selected display for the current session; leaving the panel does not revoke it. Pausing or stopping observation, or restarting Core, requires permission again. Legacy temporary calibration access is still revoked through the host panel-unmount notification, preserving saved regions.
 
 Start and pause observation from the pinned top button. Quick setup and Configuration no longer provide duplicate observation controls.
 

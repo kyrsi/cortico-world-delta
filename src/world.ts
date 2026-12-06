@@ -7,10 +7,11 @@ import type { EventEnvelope, OutputTap, RunPhase, ToolDef, World, WorldWebUiDecl
 import type { DeepPartial } from 'cortico/world.ts';
 import type { CuaDisplay, CuaFrame } from 'cortico-world-desktop-pet';
 import { CALIBRATION_PREVIEW_MS, calibrationRegions, sameCalibrationSource } from './calibration.ts';
+import { CalibrationRecords } from './calibration-records.ts';
 import { captureRectangle } from './roi.ts';
 import { DELTA_DEFAULTS, deltaConfigGroups, type DeltaConfigSection } from './config.ts';
 import { DELTA_CONTROL_INTERVAL_MS, DELTA_MAX_JPEG_BYTES } from './limits.ts';
-import { detectionStatus, matchesCalibration } from './detector.ts';
+import { calibrationFitsBudget, detectionStatus, matchesCalibration } from './detector.ts';
 import { jpegSize } from './jpeg-size.ts';
 import { deltaText } from './i18n/index.ts';
 import { EventQueue } from './event-queue.ts';
@@ -25,7 +26,7 @@ import { windowsCalibrationHotkey } from './standalone-hotkey.ts';
 import { lootCalibrationFitsBudget, lootNamespace, lootStatus, validLootSignature } from './loot-detector.ts';
 import type { CalibrationWorkerRequest, CalibrationWorkerResult, ChildToMain, DeltaCapture, IdentityProgressSink } from './engine-ipc.ts';
 import { DEFAULT_GAME_ASPECT_RATIO, DELTA_PROTOCOL_VERSION, isGameAspectRatio, type DeltaCalibrationRegions, type DeltaGameAspectRatio } from './protocol.ts';
-import type { DeltaBindingSnapshot, DeltaCalibrationApplyRequest, DeltaCalibrationHotkeyState, DeltaCalibrationSuggestion, DeltaDetectionState, DeltaDropReason, DeltaIntent, DeltaLootConfig, DeltaLootState, DeltaProductBinding, DeltaReason, DeltaSimulateRequest, DeltaSimulationReceipt, DeltaSpeechConfig, DeltaState } from './protocol.ts';
+import type { DeltaBindingSnapshot, DeltaCalibration, DeltaCalibrationApplyRequest, DeltaCalibrationChannel, DeltaCalibrationHotkeyState, DeltaCalibrationSuggestion, DeltaDetectionState, DeltaDropReason, DeltaIntent, DeltaLootCalibration, DeltaLootConfig, DeltaLootState, DeltaPreparationRegionSource, DeltaProductBinding, DeltaReason, DeltaSavedCalibrationState, DeltaSimulateRequest, DeltaSimulationReceipt, DeltaSpeechConfig, DeltaState } from './protocol.ts';
 
 interface Simulation { id: string; resolve(receipt: DeltaSimulationReceipt): void; timer: NodeJS.Timeout }
 interface CalibrationPreview {
@@ -34,6 +35,7 @@ interface CalibrationPreview {
   revision: string;
   expiresAtMs: number;
   attemptId?: string;
+  sources?: Partial<Record<DeltaCalibrationChannel, DeltaPreparationRegionSource | 'detected'>>;
 }
 type HotkeyAttempt = NonNullable<DeltaCalibrationHotkeyState['attempt']> & { expiresAtMs: number };
 interface HotkeyLease {
@@ -99,6 +101,10 @@ export class DeltaWorld implements World {
   private previewRequests = new Map<number, { resolve(capture: DeltaCapture | null): void; timer: NodeJS.Timeout }>();
   private calibrationPreview: CalibrationPreview | null = null;
   private calibrationRequest: { controller: AbortController; kind: CalibrationWorkerRequest['kind']; attemptId?: string } | null = null;
+  private calibrationPanelAttempt: string | null = null;
+  private calibrationResetRevision = 0;
+  private verifiedCalibrationSource: { frame: CuaFrame; revision: string; displayId: string; aspectRatio: DeltaGameAspectRatio } | null = null;
+  private readonly calibrationRecords: CalibrationRecords;
   private calibrationHotkeyLease: HotkeyLease | null = null;
   private calibrationHotkeyAttempt: HotkeyAttempt | null = null;
   private calibrationLastPressMs = -Infinity;
@@ -109,6 +115,7 @@ export class DeltaWorld implements World {
   constructor(private readonly options: DeltaWorldOptions) {
     this.binding = options.binding; this.knowledge = new KnowledgeStore(options.dataDir);
     this.identityDebug = new IdentityDebugStore(options.dataDir);
+    this.calibrationRecords = new CalibrationRecords(options.dataDir);
     this.standalone = options.standalone ?? (process.platform === 'win32' ? windowsCapture : undefined);
     const directory = options.screenshotReveal?.directory ?? (options.dataDir ? join(options.dataDir, 'worlds', this.id, 'screenshots') : null);
     this.screenshotReveal = directory ? { directory, open: options.screenshotReveal?.open ?? openScreenshotInFolder } : null;
@@ -165,6 +172,7 @@ export class DeltaWorld implements World {
   }
   async stop(): Promise<void> {
     this.host = null;
+    this.verifiedCalibrationSource = null;
     this.pendingGrant = null; this.calibrationGrant = null; this.grantedDisplayId = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
@@ -182,6 +190,7 @@ export class DeltaWorld implements World {
     this.unsubscribe?.(); this.unsubscribe = null;
     this.releaseCalibrationHotkey();
     this.clearCalibration();
+    this.verifiedCalibrationSource = null;
     this.binding = binding;
     this.pendingGrant = null; this.calibrationGrant = null; this.grantedDisplayId = null;
     this.intent = binding && this.options.cfg.observer.enabled ? 'running' : 'stopped';
@@ -230,6 +239,9 @@ export class DeltaWorld implements World {
       this.grantedDisplayId = null; this.intent = 'stopped';
     }
     const snapshot = this.snapshot();
+    const verified = this.verifiedCalibrationSource;
+    if (verified && (snapshot?.revision !== verified.revision || snapshot.displayId !== verified.displayId
+      || this.gameAspectRatio() !== verified.aspectRatio)) this.verifiedCalibrationSource = null;
     const loot = this.lootConfig();
     const calibrationKey = this.calibrationPolicySignature(snapshot);
     if (this.calibrationPolicyKey !== null && calibrationKey !== this.calibrationPolicyKey) this.clearCalibration();
@@ -284,7 +296,7 @@ export class DeltaWorld implements World {
   private clearEvidence(reason: DeltaDropReason, preserveDedup = false): void {
     this.generation++;
     this.preview = null; this.detectorState = null; this.lootState = null;
-    if (reason === 'source-changed') this.clearCalibration();
+    if (reason === 'source-changed') { this.clearCalibration(); this.verifiedCalibrationSource = null; }
     for (const request of this.previewRequests.values()) { clearTimeout(request.timer); request.resolve(null); }
     this.previewRequests.clear();
     this.queue.clear(reason, preserveDedup);
@@ -328,6 +340,7 @@ export class DeltaWorld implements World {
           this.clearEvidence('source-changed');
         }
         this.sourceKey = key; this.frame = message.frame; this.phase = 'running'; this.reason = null;
+        if (this.verifiedCalibrationSource && !sameCalibrationSource(this.verifiedCalibrationSource.frame, message.frame)) this.verifiedCalibrationSource = null;
       }
       this.detectorState = message.detection;
       this.lootState = message.loot ?? null;
@@ -400,31 +413,87 @@ export class DeltaWorld implements World {
       identityDebug: this.identityDebug.state(),
       worker: { pid: this.worker?.pid ?? null, heartbeatAt: this.worker?.heartbeatAt ?? null, restarts: this.restarts, captures: this.captures },
       pending: this.queue.pendingCount(), events: this.queue.list(), detection, loot, startupCheck: startupCheck(this.frame, this.options.cfg.detection, config),
+      savedCalibration: this.savedCalibrationState(snapshot),
       speech: { config: this.speechConfig(), lastSelectedAt: this.queue.selectedAtMs() === null ? null : new Date(this.queue.selectedAtMs()!).toISOString(),
         lastActivityAt: this.queue.activityAtMs() === null ? null : new Date(this.queue.activityAtMs()!).toISOString() }, knowledge: this.knowledge.state(),
-      actions: { start: !!this.binding && !!this.host && !!this.options.cfg.enabled && !blocked && (this.intent !== 'running' || this.exhausted),
-        pause: this.intent === 'running', stop: this.intent !== 'stopped' || this.pendingGrant !== null || this.calibrationGrant !== null,
+      actions: { start: !!snapshot && !!this.host && !!this.options.cfg.enabled && !blocked && (this.intent !== 'running' || this.exhausted),
+        pause: this.intent === 'running', stop: this.intent !== 'stopped' || this.pendingGrant !== null || this.calibrationGrant !== null || this.grantedDisplayId !== null,
         simulate: this.phase === 'running' && this.worker !== null && this.frame !== null && !blocked } });
   }
   state(): DeltaState { this.reconcile(); this.expire(); return this.stateSnapshot(); }
+  private savedCalibrationState(snapshot: CapturePolicy | null): Record<DeltaCalibrationChannel, DeltaSavedCalibrationState> {
+    const verified = this.verifiedCalibrationSource;
+    const frame = this.frame ?? (verified && snapshot?.revision === verified.revision && snapshot.displayId === verified.displayId
+      && this.gameAspectRatio() === verified.aspectRatio ? verified.frame : null);
+    const detection = this.options.cfg.detection, loot = this.lootConfig();
+    const checked = startupCheck(frame, { ...detection, enabled: true }, { ...loot, enabled: true });
+    const state = (channel: DeltaCalibrationChannel): DeltaSavedCalibrationState => {
+      const calibration = channel === 'combat' ? detection.calibration : loot.calibration;
+      const record = this.calibrationRecords.matching(channel, calibration);
+      const image = record ? { id: record.id, frame: record.frame, savedAt: record.savedAt } : null;
+      if (!calibration) return { status: 'missing', reason: 'calibration-required', image };
+      let reason: DeltaSavedCalibrationState['reason'] = null;
+      if (snapshot && (snapshot.displayId ? snapshot.displayId !== calibration.display.id : !calibration.display.primary)) reason = 'display-changed';
+      else if ((calibration.gameAspectRatio ?? DEFAULT_GAME_ASPECT_RATIO) !== this.gameAspectRatio()) reason = 'aspect-changed';
+      else if (channel === 'combat' ? !calibrationFitsBudget(calibration as DeltaCalibration) : !lootCalibrationFitsBudget(calibration as DeltaLootCalibration)) reason = 'roi-too-large';
+      if (reason) return { status: 'invalid', reason, image };
+      const result = channel === 'combat' ? checked.detection : checked.loot;
+      return { status: result.status as DeltaSavedCalibrationState['status'], reason: result.reason, image };
+    };
+    return { combat: state('combat'), loot: state('loot') };
+  }
+  private rememberCalibrationSource(frame: CuaFrame): void {
+    const snapshot = this.snapshot();
+    if (snapshot) this.verifiedCalibrationSource = { frame: structuredClone(frame), revision: snapshot.revision,
+      displayId: snapshot.displayId, aspectRatio: this.gameAspectRatio() };
+  }
+  private savedCalibrationImage(channel: DeltaCalibrationChannel, imageId: string): Uint8Array | null {
+    const calibration = channel === 'combat' ? this.options.cfg.detection.calibration : this.lootConfig().calibration;
+    const record = this.calibrationRecords.matching(channel, calibration);
+    return record?.id === imageId ? Buffer.from(record.jpeg, 'base64') : null;
+  }
+  private resetCalibration(): DeltaState {
+    this.calibrationResetRevision++;
+    this.clearCalibration();
+    this.calibrationRequest = null;
+    this.preview = null;
+    this.verifiedCalibrationSource = null;
+    for (const request of this.previewRequests.values()) { clearTimeout(request.timer); request.resolve(null); }
+    this.previewRequests.clear();
+    this.options.persist({ detection: { calibration: null }, loot: { calibration: null } });
+    this.calibrationRecords.clear('combat');
+    this.calibrationRecords.clear('loot');
+    return this.state();
+  }
+  private saveManualCalibration(channel: DeltaCalibrationChannel, calibration: DeltaCalibration | DeltaLootCalibration, capture: DeltaCapture,
+    unavailable: string): DeltaState {
+    if (this.validPreview(capture.frame.frameId) !== capture) throw new Error(unavailable);
+    this.options.persist(channel === 'combat' ? { detection: { calibration: calibration as DeltaCalibration } }
+      : { loot: { calibration: calibration as DeltaLootCalibration } });
+    this.rememberCalibrationSource(capture.frame);
+    this.calibrationRecords.save(channel, calibration, capture);
+    this.preview = null;
+    return this.state();
+  }
   private async listStandaloneDisplays(unavailable: string): Promise<CuaDisplay[]> {
     if (!this.host || !this.options.cfg.enabled || this.binding || !this.standalone) throw new Error(unavailable);
     return this.standalone.listDisplays();
   }
   private revokeCalibrationGrant(): void {
     if (this.pendingGrant?.calibrationOnly) this.pendingGrant = null;
-    if (!this.calibrationGrant) return;
     this.calibrationGrant = null;
     this.clearCalibration();
     this.preview = null;
   }
-  private async authorizeStandalone(displayId: string, calibrationOnly: boolean, unavailable: string): Promise<DeltaState> {
-    if (calibrationOnly && this.intent === 'running') throw new Error(unavailable);
+  private async authorizeStandalone(displayId: string, mode: 'calibration' | 'grant' | 'start', unavailable: string): Promise<DeltaState> {
+    const calibrationOnly = mode === 'calibration';
+    if (mode !== 'start' && this.intent === 'running') throw new Error(unavailable);
     const request = { calibrationOnly };
     this.pendingGrant = request;
     try {
       const displays = await this.listStandaloneDisplays(unavailable);
-      if (this.pendingGrant !== request || !this.host || !this.options.cfg.enabled || (!calibrationOnly && !this.host.modelFacts.accepts('image/jpeg'))
+      if (this.pendingGrant !== request || !this.host || !this.options.cfg.enabled || (mode === 'start' && !this.host.modelFacts.accepts('image/jpeg'))
+        || (mode !== 'start' && this.intent === 'running')
         || !displays.some(display => display.id === displayId)) throw new Error(unavailable);
       if (this.options.cfg.standaloneDisplayId !== displayId) this.options.persist({ standaloneDisplayId: displayId });
       this.clearCalibration();
@@ -435,7 +504,9 @@ export class DeltaWorld implements World {
       }
       this.calibrationGrant = null;
       this.grantedDisplayId = displayId;
-      return await this.setIntent('running', unavailable);
+      if (mode === 'start') return await this.setIntent('running', unavailable);
+      this.intent = 'stopped';
+      return this.state();
     } finally {
       if (this.pendingGrant === request) this.pendingGrant = null;
     }
@@ -466,6 +537,7 @@ export class DeltaWorld implements World {
   }
   private async detectionPreview(unavailable: string, calibrationFrameId?: string): Promise<CuaFrame> {
     this.reconcile();
+    const resetRevision = this.calibrationResetRevision;
     if (calibrationFrameId !== undefined) {
       const preview = this.validCalibrationPreview(calibrationFrameId), policy = this.calibrationPolicy();
       if (!preview || !policy) throw new Error(unavailable);
@@ -475,7 +547,7 @@ export class DeltaWorld implements World {
       const policy = this.calibrationPolicy();
       if (!policy || this.calibrationRequest) throw new Error(unavailable);
       const result = await this.calibrationCapture('calibration-preview', policy);
-      if (result.status !== 'manual-preview' || this.calibrationPolicy()?.revision !== policy.revision
+      if (resetRevision !== this.calibrationResetRevision || result.status !== 'manual-preview' || this.calibrationPolicy()?.revision !== policy.revision
         || (policy.displayId ? result.capture.frame.display.id !== policy.displayId : !result.capture.frame.display.primary)) throw new Error(unavailable);
       return this.storeManualPreview(result.capture, unavailable, policy.revision);
     }
@@ -483,14 +555,14 @@ export class DeltaWorld implements World {
     while (this.intent === 'running' && this.phase === 'starting' && !this.blocked(this.snapshot()) && Date.now() < deadline) {
       await new Promise((done) => setTimeout(done, 20)); this.reconcile();
     }
-    if (this.phase !== 'running' || !this.worker || this.blocked(this.snapshot()) || this.previewRequests.size) throw new Error(unavailable);
+    if (resetRevision !== this.calibrationResetRevision || this.phase !== 'running' || !this.worker || this.blocked(this.snapshot()) || this.previewRequests.size) throw new Error(unavailable);
     const generation = this.generation, aspectRatio = this.gameAspectRatio(), requestId = ++this.requestSequence;
     const capture = await new Promise<DeltaCapture | null>((resolve) => {
       const timer = setTimeout(() => { this.previewRequests.delete(requestId); resolve(null); }, 5000);
       this.previewRequests.set(requestId, { resolve, timer }); this.worker!.send({ kind: 'preview', requestId });
     });
     this.reconcile();
-    if (!capture || generation !== this.generation || aspectRatio !== this.gameAspectRatio() || this.phase !== 'running' || this.blocked(this.snapshot()) || !this.frame
+    if (resetRevision !== this.calibrationResetRevision || !capture || generation !== this.generation || aspectRatio !== this.gameAspectRatio() || this.phase !== 'running' || this.blocked(this.snapshot()) || !this.frame
       || !matchesCalibration(capture.frame, { display: this.frame.display, topologyRevision: this.frame.topologyRevision, roi: { x: 0, y: 0, width: 1, height: 1 } })
       || capture.jpeg.byteLength > DELTA_MAX_JPEG_BYTES) throw new Error(unavailable);
     return this.storeManualPreview(capture, unavailable);
@@ -516,7 +588,9 @@ export class DeltaWorld implements World {
     const policy = this.calibrationPolicy();
     if (!policy || this.calibrationRequest) return null;
     const result = await this.calibrationCapture('calibration-source', policy);
-    return result.status === 'source' && sameCalibrationSource(result.source, capture.frame) && this.validPreview(frameId) === capture ? capture : null;
+    const current = this.validPreview(frameId) === capture;
+    if (current && result.status === 'source') this.rememberCalibrationSource({ ...capture.frame, ...result.source });
+    return current && result.status === 'source' && sameCalibrationSource(result.source, capture.frame) ? capture : null;
   }
   private calibrationPolicy(snapshot = this.snapshot()): CapturePolicy | null {
     if (!this.host || !this.options.cfg.enabled || !snapshot?.viewEnabled || !snapshot.observationEnabled) return null;
@@ -537,15 +611,24 @@ export class DeltaWorld implements World {
   }
   private clearCalibration(): void {
     this.calibrationPreview = null;
+    this.calibrationPanelAttempt = null;
     this.calibrationRequest?.controller.abort();
     this.clearCalibrationHotkeyAttempt();
+  }
+  private dismissCalibration(attemptId: string): void {
+    if (this.calibrationPanelAttempt === attemptId) this.calibrationPanelAttempt = null;
+    if (this.calibrationHotkeyAttempt?.id === attemptId) this.calibrationHotkeyAttempt = null;
+    if (this.calibrationPreview?.attemptId === attemptId) this.calibrationPreview = null;
+    const request = this.calibrationRequest;
+    if (request?.attemptId === attemptId) {
+      this.calibrationRequest = null;
+      request.controller.abort();
+    }
   }
   private clearCalibrationHotkeyAttempt(): void {
     const attempt = this.calibrationHotkeyAttempt;
     if (!attempt) return;
-    this.calibrationHotkeyAttempt = null;
-    if (this.calibrationPreview?.attemptId === attempt.id) this.calibrationPreview = null;
-    if (this.calibrationRequest?.attemptId === attempt.id) this.calibrationRequest.controller.abort();
+    this.dismissCalibration(attempt.id);
   }
   private releaseCalibrationHotkey(): void {
     const lease = this.calibrationHotkeyLease;
@@ -577,6 +660,7 @@ export class DeltaWorld implements World {
     const now = Date.now(), repeated = now - this.calibrationLastPressMs < HOTKEY_REPEAT_MS;
     this.calibrationLastPressMs = now;
     if (repeated || this.calibrationRequest) return;
+    if (this.calibrationPanelAttempt) this.dismissCalibration(this.calibrationPanelAttempt);
     const attempt: HotkeyAttempt = { id: randomUUID(), result: { status: 'capturing' }, expiresAtMs: Infinity };
     this.calibrationHotkeyAttempt = attempt;
     const result: DeltaCalibrationSuggestion = await this.calibrationSuggest(attempt.id).catch(() => ({ status: 'capture-unavailable' } as const));
@@ -606,7 +690,7 @@ export class DeltaWorld implements World {
     } catch {
       if (current()) return { status: 'capture-unavailable', reason: 'worker-exception' };
     }
-    finally { this.calibrationRequest = null; }
+    finally { if (this.calibrationRequest?.controller === controller) this.calibrationRequest = null; }
     return { status: 'capture-unavailable', reason: controller.signal.reason === 'id-saved' ? 'id-saved'
       : this.host && !this.calibrationPolicy() ? 'permission-revoked' : 'cancelled' };
   }
@@ -642,17 +726,33 @@ export class DeltaWorld implements World {
     const cfg = this.options.cfg;
     return JSON.stringify([snapshot, cfg.enabled, cfg.detection.language, cfg.detection.calibration, this.lootConfig().calibration, this.gameAspectRatio()]);
   }
+  private beginCalibration(): string | null {
+    this.reconcile();
+    if (!this.calibrationPolicy() || this.calibrationRequest) return null;
+    this.clearCalibrationHotkeyAttempt();
+    this.calibrationPreview = null;
+    return this.calibrationPanelAttempt = randomUUID();
+  }
+  private activeCalibrationAttempt(attemptId: string): boolean {
+    return this.calibrationPanelAttempt === attemptId || this.calibrationHotkeyAttempt?.id === attemptId;
+  }
   private async calibrationSuggest(attemptId?: string): Promise<DeltaCalibrationSuggestion> {
     this.reconcile();
+    const resetRevision = this.calibrationResetRevision;
     const snapshot = this.calibrationPolicy();
     if (!snapshot || this.calibrationRequest) return { status: 'capture-unavailable' };
-    if (attemptId === undefined) this.clearCalibrationHotkeyAttempt();
+    if (attemptId !== undefined && !this.activeCalibrationAttempt(attemptId)) return { status: 'capture-unavailable' };
+    if (attemptId === undefined) {
+      this.clearCalibrationHotkeyAttempt();
+      if (this.calibrationPanelAttempt) this.dismissCalibration(this.calibrationPanelAttempt);
+    }
     this.calibrationPreview = null;
     const result = await this.calibrationCapture('calibration-suggest', snapshot, attemptId);
-    if (attemptId !== undefined && this.calibrationHotkeyAttempt?.id !== attemptId) return { status: 'capture-unavailable' };
+    if (resetRevision !== this.calibrationResetRevision || (attemptId !== undefined && !this.activeCalibrationAttempt(attemptId))) return { status: 'capture-unavailable' };
     if (result.status === 'source' || result.status === 'identity' || result.status === 'manual-preview' || result.status === 'capture-unavailable') return { status: 'capture-unavailable' };
     const { capture } = result;
-    if (!capture) return result.status === 'ready' || result.status === 'inventory-ready' ? { status: 'capture-unavailable' } : { status: result.status };
+    if (!capture) return result.status === 'ready' || result.status === 'inventory-ready' || result.status === 'visual-candidate'
+      ? { status: 'capture-unavailable' } : { status: result.status, ...(result.visual && { visual: result.visual }) };
     const { frame } = capture;
     if ((snapshot.displayId ? frame.display.id !== snapshot.displayId : !frame.display.primary)
       || (this.frame && !sameCalibrationSource(this.frame, frame)) || capture.jpeg.byteLength > DELTA_MAX_JPEG_BYTES) return { status: 'capture-unavailable' };
@@ -667,16 +767,21 @@ export class DeltaWorld implements World {
         return structuredClone({ status: 'unsupported-layout', frame, expiresAt });
       }
       this.calibrationPreview.regions = { loot: structuredClone(result.loot) };
+      this.calibrationPreview.sources = { loot: 'detected' };
       return this.saveCalibrationSuggestion({ status: 'inventory-ready', frame, expiresAt, loot: result.loot, sources: { loot: 'detected' } });
     }
-    if (result.status !== 'ready') return structuredClone({ status: result.status, frame, expiresAt });
+    if (result.status === 'visual-candidate') return structuredClone({ status: result.status, frame, expiresAt, visual: result.visual });
+    if (result.status !== 'ready') return structuredClone({ status: result.status, frame, expiresAt, ...(result.visual && { visual: result.visual }) });
+    const visual = result.visual ? { visual: result.visual } : {};
     const regions = calibrationRegions(frame, this.gameAspectRatio(), this.options.cfg.detection.calibration, this.lootConfig().calibration, result.anchors);
-    if (!regions) return result.anchors ? structuredClone({ status: 'preparation-only', anchors: result.anchors, frame, expiresAt })
-      : structuredClone({ status: 'unsupported-layout', frame, expiresAt });
+    if (!regions) return result.anchors ? structuredClone({ status: 'preparation-only', anchors: result.anchors, frame, expiresAt, ...visual })
+      : structuredClone({ status: 'unsupported-layout', frame, expiresAt, ...visual });
     const combat = this.options.cfg.detection.language === 'en-US' ? { roi: regions.combat.roi, personalFeedbackRoi: null } : regions.combat;
     const suggestion = { ...regions, combat };
     this.calibrationPreview.regions = structuredClone(suggestion);
-    return this.saveCalibrationSuggestion({ status: 'ready', frame, nickname: null, expiresAt, ...(result.anchors && { anchors: result.anchors }), ...suggestion });
+    this.calibrationPreview.sources = regions.sources;
+    return this.saveCalibrationSuggestion({ status: 'ready', frame, nickname: null, expiresAt, ...(result.anchors && { anchors: result.anchors }),
+      ...(result.assisted && { assisted: result.assisted }), ...visual, ...suggestion });
   }
   private async saveCalibrationSuggestion(result: Extract<DeltaCalibrationSuggestion, { status: 'ready' | 'inventory-ready' }>): Promise<DeltaCalibrationSuggestion> {
     try {
@@ -690,6 +795,7 @@ export class DeltaWorld implements World {
     this.reconcile();
     const preview = this.calibrationPreview;
     return preview && preview.capture.frame.frameId === frameId && this.calibrationPolicy()?.revision === preview.revision
+      && (preview.attemptId === undefined || this.activeCalibrationAttempt(preview.attemptId))
       && (!this.frame || sameCalibrationSource(this.frame, preview.capture.frame)) ? preview : null;
   }
   private readablePreview(frameId: unknown): DeltaCapture | null {
@@ -709,7 +815,9 @@ export class DeltaWorld implements World {
       || (request.loot !== undefined && !isDeepStrictEqual(request.loot, regions.loot))) throw new Error(invalidRequest);
     const result = await this.calibrationCapture('calibration-source', snapshot, preview.attemptId);
     const { frame } = preview.capture;
-    if (result.status !== 'source' || !sameCalibrationSource(result.source, frame) || this.validCalibrationPreview(request.frameId) !== preview) {
+    const current = this.validCalibrationPreview(request.frameId) === preview;
+    if (current && result.status === 'source') this.rememberCalibrationSource({ ...frame, ...result.source });
+    if (!current || result.status !== 'source' || !sameCalibrationSource(result.source, frame)) {
       if (!retainPreview && this.calibrationPreview === preview) {
         this.calibrationPreview = null;
         if (preview.attemptId) this.clearCalibrationHotkeyAttempt();
@@ -719,6 +827,9 @@ export class DeltaWorld implements World {
     const source = { display: frame.display, topologyRevision: frame.topologyRevision, gameAspectRatio: this.gameAspectRatio() };
     this.options.persist({ ...(regions.combat && { detection: { calibration: { ...source, ...regions.combat } } }),
       ...(regions.loot && { loot: { calibration: { ...source, ...regions.loot } } }) });
+    this.rememberCalibrationSource(frame);
+    if (regions.combat && preview.sources?.combat !== 'saved') this.calibrationRecords.save('combat', { ...source, ...regions.combat }, preview.capture);
+    if (regions.loot && preview.sources?.loot !== 'saved') this.calibrationRecords.save('loot', { ...source, ...regions.loot }, preview.capture);
     if (retainPreview) this.calibrationPolicyKey = this.calibrationPolicySignature(this.snapshot());
     if (!retainPreview) {
       this.calibrationPreview = null;
@@ -748,18 +859,20 @@ export class DeltaWorld implements World {
       reloadKnowledge: () => { this.knowledge.reload(); },
       restoreKnowledge: () => { this.knowledge.restore(); },
       listStandaloneDisplays: () => this.listStandaloneDisplays(errors.unavailable),
-      authorizeStandalone: (displayId, calibrationOnly) => this.authorizeStandalone(displayId, calibrationOnly, errors.unavailable),
-      cancelCalibration: () => { this.revokeCalibrationGrant(); return this.state(); },
-      hasBinding: () => !!this.binding,
+      authorizeStandalone: (displayId, mode) => this.authorizeStandalone(displayId, mode, errors.unavailable),
+      cancelCalibration: () => { this.pendingGrant = null; this.revokeCalibrationGrant(); return this.state(); },
       setIntent: (intent) => this.setIntent(intent, errors.unavailable),
       reconcile: () => { this.reconcile(); },
       previewForSave: (frameId) => this.previewForSave(frameId),
       calibrationSource: (capture) => ({ display: capture.frame.display, topologyRevision: capture.frame.topologyRevision, gameAspectRatio: this.gameAspectRatio() }),
-      clearManualPreview: () => { this.preview = null; },
-      calibrationSuggest: () => this.calibrationSuggest(),
+      saveManualCalibration: (channel, calibration, capture) => this.saveManualCalibration(channel, calibration, capture, errors.unavailable),
+      savedCalibrationImage: (channel, imageId) => this.savedCalibrationImage(channel, imageId),
+      resetCalibration: () => this.resetCalibration(),
+      beginCalibration: () => this.beginCalibration(),
+      calibrationSuggest: (attemptId) => this.calibrationSuggest(attemptId),
       calibrationApply: (request) => this.calibrationApply(request, errors.invalidRequest, errors.unavailable),
       dismissCalibration: (attemptId) => {
-        if (this.calibrationHotkeyAttempt?.id === attemptId) this.clearCalibrationHotkeyAttempt();
+        this.dismissCalibration(attemptId);
         return this.state();
       },
       detectionPreview: (frameId) => this.detectionPreview(errors.unavailable, frameId),

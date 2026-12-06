@@ -2,7 +2,7 @@
 import type { CuaDisplay, CuaFrame } from 'cortico-world-desktop-pet';
 import type { Language } from 'cortico/core/language.ts';
 import type { WebUi } from 'cortico/web/shared/client-panel.ts';
-import type { DeltaEvent, DeltaGameLanguage, DeltaKind, DeltaLootSensitivity, DeltaPanelMethods, DeltaRoi, DeltaSpeechConfig, DeltaState } from '../protocol.ts';
+import type { DeltaCalibrationChannel, DeltaCalibrationVisualCandidate, DeltaEvent, DeltaGameLanguage, DeltaKind, DeltaLootSensitivity, DeltaPanelMethods, DeltaRoi, DeltaSpeechConfig, DeltaState } from '../protocol.ts';
 import { DEFAULT_GAME_ASPECT_RATIO, sameDeltaDisplay } from '../protocol.ts';
 import { observerText } from './strings.ts';
 import { detectionText } from './strings-detection.ts';
@@ -11,8 +11,11 @@ import { startupText } from './strings-startup.ts';
 import { companionText } from './strings-companion.ts';
 import { dashboardText } from './strings-dashboard.ts';
 import { captureText } from './strings-capture.ts';
-import { captureSourcePicker } from './capture-source.ts';
+import { captureSourcePicker, standaloneReadAccess } from './capture-source.ts';
 import { quickCalibrationView } from './quick-calibration.ts';
+import { calibrationCandidates } from './calibration-candidates.ts';
+import { savedCalibrationState, savedCalibrationView } from './saved-calibration.ts';
+import { savedCalibrationText } from './strings-saved-calibration.ts';
 import { quickSetup, setupIssues, type SetupField } from './quick-setup.ts';
 import { setupText } from './strings-setup.ts';
 import { identityCalibration } from './identity-calibration.ts';
@@ -31,6 +34,7 @@ export interface ObserverViewContext {
   invoke<M extends keyof DeltaPanelMethods>(method: M, args: DeltaPanelMethods[M]['args'], signal?: AbortSignal): Promise<DeltaPanelMethods[M]['result']>;
   invokeBinary(eventId: string, part: 'full' | 'crop', signal: AbortSignal): Promise<Blob>;
   invokePreviewBinary(frameId: string, signal: AbortSignal): Promise<Blob>;
+  invokeSavedCalibrationBinary?(channel: DeltaCalibrationChannel, id: string, signal: AbortSignal): Promise<Blob>;
   availability(): Promise<ObserverAvailability>;
 }
 
@@ -51,6 +55,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   const D = detectionText(ctx.language);
   const L = lootText(ctx.language);
   const C = startupText(ctx.language);
+  const savedText = savedCalibrationText(ctx.language);
   const P = companionText(ctx.language);
   const V = dashboardText(ctx.language);
   const Q = setupText(ctx.language);
@@ -67,7 +72,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   let availability: 'loading' | 'active' | 'inactive' | 'unavailable' = 'loading';
   let polling = false, busy = false, generation = 0, stateRead = 0, appliedRead = 0;
   let pendingGrant = false;
-  let choosingObservationScreen = false, preparingScreen = false;
+  let choosingObservationScreen = false;
   let configDirty = false, lootConfigDirty = false, speechConfigDirty = false;
   let calibrationFrame: CuaFrame | null = null, calibrationRoi: DeltaRoi | null = null;
   let personalFeedbackRoi: DeltaRoi | null = null;
@@ -105,13 +110,8 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   const sourceBox = ui.h('div', 'delta-source-box');
   const startupGeometry = ui.h('p', 'delta-note');
   const sourceHeading = ui.h('h4', 'delta-source-label', S.source);
-  const picker = captureSourcePicker(ctx, sourceLabel, (id, trigger, calibration) => {
-    if (calibration) void authorizeCalibration(id);
-    else if (state && (setupIssues(state, picker.displayInfo()).length || (!setup.element.hidden && setup.pending()))) {
-      openSetup();
-      if (!setup.pending()) picker.focus();
-    } else void perform('start', { id, trigger });
-  }, updateControls, () => { choosingObservationScreen = false; updateControls(); play.focus(); });
+  const picker = captureSourcePicker(ctx, sourceLabel, id => void authorizeDisplay(id),
+    updateControls, () => { choosingObservationScreen = false; updateControls(); play.focus(); });
   sourceBox.append(sourceHeading, source, startupGeometry, picker.element);
   const refresh = ui.button('↻', { size: 'sm', onClick: () => void refreshState() });
   refresh.setAttribute('aria-label', S.refresh);
@@ -142,14 +142,56 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     }
     return value.detection.config.nickname;
   }, updateControls, refreshState);
+  let calibrationCancellation: Promise<void> = Promise.resolve();
+  const savedCalibration = savedCalibrationView({
+    ui, signal, language: ctx.language, onChange: updateControls,
+    image: async (channel, id, requestSignal) => {
+      if (ctx.invokeSavedCalibrationBinary) return ctx.invokeSavedCalibrationBinary(channel, id, requestSignal);
+      const { $binary } = await ctx.invoke('calibrationSavedImage', [channel, id], requestSignal);
+      return new Blob([Uint8Array.from(atob($binary.base64), value => value.charCodeAt(0))], { type: $binary.mime });
+    },
+    reset: async () => {
+      if (!state || busy || signal.aborted) return;
+      const expected = ++generation;
+      busy = true; updateControls();
+      try {
+        const value = await invoke('calibrationReset');
+        if (!signal.aborted && expected === generation) {
+          appliedRead = ++stateRead;
+          clearCalibration(); quickCalibration.reset(); render(value);
+        }
+      } finally { busy = false; if (!signal.aborted) updateControls(); }
+    },
+  });
   const quickCalibration = quickCalibrationView({
-    ui, signal, language: ctx.language, panel: sheet.el, identity: identity.element, screenshots,
+    ui, signal, language: ctx.language, panel: sheet.el, identity: identity.element, savedCalibration: savedCalibration.element, screenshots,
     suggest: async (previewSignal) => {
       generation++;
-      const result = await ctx.invoke('calibrationSuggest', [], previewSignal);
-      const value = await ctx.invoke('state', [], previewSignal);
-      if (!previewSignal.aborted) render(value);
-      return result;
+      previewSignal.throwIfAborted();
+      // Reserve before starting capture so cancellation can invalidate a request still in transit.
+      const reservation = ctx.invoke('calibrationBegin', []);
+      const cancel = () => {
+        calibrationCancellation = reservation.then(async attemptId => {
+          if (attemptId !== null) await ctx.invoke('calibrationDismiss', [attemptId]);
+        });
+        void calibrationCancellation.catch(() => {});
+      };
+      previewSignal.addEventListener('abort', cancel, { once: true });
+      try {
+        const attemptId = await reservation;
+        previewSignal.throwIfAborted();
+        if (attemptId === null) return { status: 'capture-unavailable' };
+        const result = await ctx.invoke('calibrationSuggest', [attemptId]);
+        previewSignal.throwIfAborted();
+        const value = await ctx.invoke('state', [], previewSignal);
+        if (!previewSignal.aborted) render(value);
+        return result;
+      } finally { previewSignal.removeEventListener('abort', cancel); }
+    },
+    cancelPending: async () => {
+      const pending = calibrationCancellation;
+      try { await pending; }
+      finally { if (calibrationCancellation === pending) calibrationCancellation = Promise.resolve(); }
     },
     image: (frameId, previewSignal) => ctx.invokePreviewBinary(frameId, previewSignal),
     dismiss: async (attemptId) => { await invoke('calibrationDismiss', attemptId); },
@@ -158,9 +200,9 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       const value = await invoke('calibrationAspectRatioConfigure', ratio);
       if (!signal.aborted) render(value);
     },
-    openManual: async (frameId) => {
+    openManual: async (frameId, candidates) => {
       visitManual('regions');
-      if (frameId) await showCalibration('feed', frameId);
+      if (frameId) await showCalibration('feed', frameId, candidates);
     },
     onChange: updateControls,
   });
@@ -390,7 +432,8 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   contextSelection.hidden = true;
   contextSelection.append(ui.h('span', 'delta-selection-label', L.context));
   const calibrationSurface = ui.h('div', 'delta-calibration-surface');
-  calibrationSurface.append(calibrationImage, selection, personalSelection, itemsSelection, contextSelection);
+  const manualCandidates = calibrationCandidates(ui, ctx.language);
+  calibrationSurface.append(calibrationImage, selection, personalSelection, itemsSelection, contextSelection, manualCandidates.overlay);
   screenshots.bind(calibrationImage, () => {
     const frameId = calibrationImage.dataset.frameId;
     return frameId && calibrationFrame?.frameId === frameId && !drag ? { kind: 'preview', frameId } : null;
@@ -411,7 +454,8 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   const regionGrid = ui.h('div', 'delta-region-fields');
   regionGrid.append(...regionFields.map(({ field }) => field));
   regionAdjust.append(ui.h('summary', null, D.adjust), regionGrid);
-  calibrationFigure.append(ui.field(D.purpose, regionPurpose), regionHint, calibrationSurface, calibrationCaption, regionError, regionAdjust);
+  calibrationFigure.append(ui.field(D.purpose, regionPurpose), regionHint, calibrationSurface, calibrationCaption,
+    manualCandidates.legend, manualCandidates.hint, regionError, regionAdjust);
   const calibrationBox = ui.h('div');
   calibrationBox.append(startupStatus, calibrationStatus, lootCalibrationStatus, ui.h('p', 'delta-note', C.hint), calibrationActions, calibrationFigure);
   const kind = ui.select({ options: KINDS.map((value) => ({ value, label: value === 'loot' ? L.candidate : S.kinds[value] })) });
@@ -532,7 +576,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
   }
   async function closeSetup() {
     if (busy || setup.element.hidden) return;
-    if (state?.calibrationDisplayId || preparingScreen) {
+    if (state?.calibrationDisplayId) {
       busy = true; updateControls();
       try { render(await invoke('cancelCalibration')); }
       catch (error) { ui.toast(errorText(error), 'bad'); return; }
@@ -544,24 +588,32 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     updateControls();
     configureSetup.focus();
   }
-  async function authorizeCalibration(id: string) {
-    if (busy || preparingScreen || setup.element.hidden || !state) return;
+  async function authorizeDisplay(id: string) {
+    if (busy || pendingGrant || !state || state.captureMode !== 'standalone') return;
     const expected = ++generation;
-    busy = preparingScreen = true; updateControls();
+    busy = pendingGrant = true; updateControls();
     try {
-      const value = await invoke('prepareCalibration', id);
-      if (!signal.aborted && expected === generation) render(value);
-    } catch (error) { if (!signal.aborted) ui.toast(errorText(error), 'bad'); }
-    finally { busy = preparingScreen = false; if (!signal.aborted) updateControls(); }
+      const value = await invoke('grantStandalone', id);
+      if (!signal.aborted && expected === generation) {
+        appliedRead = ++stateRead;
+        choosingObservationScreen = false;
+        render(value);
+      }
+    } catch (error) { if (!signal.aborted && expected === generation) ui.toast(errorText(error), 'bad'); }
+    finally {
+      if (!signal.aborted && expected === generation) { busy = pendingGrant = false; updateControls(); }
+    }
   }
   function playback() {
     if (!state || play.disabled) return;
     if (state.actions.pause && !state.actions.start) { void perform('pause'); return; }
+    if (state.captureMode === 'standalone' && picker.display() && picker.display() !== state.configuredDisplayId) {
+      choosingObservationScreen = true; updateControls(); picker.focus(); return;
+    }
     if (setupIssues(state, picker.displayInfo()).length || (!setup.element.hidden && setup.pending())) { openSetup(); return; }
     if (state.captureMode === 'standalone') {
-      choosingObservationScreen = true;
-      updateControls();
-      picker.focus();
+      if (state.standaloneGranted && picker.display() === state.configuredDisplayId) void perform('start');
+      else { choosingObservationScreen = true; updateControls(); picker.focus(); }
     } else if (state.actions.start) void perform('start');
   }
   function jumpToStatusFix() {
@@ -681,6 +733,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     delete calibrationImage.dataset.displayId;
     delete calibrationImage.dataset.frameId;
     calibrationCaption.textContent = '';
+    manualCandidates.draw();
     regionError.textContent = '';
     calibrationFigure.hidden = true;
     selection.hidden = true;
@@ -725,18 +778,19 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     const captureIssue = state?.startBlockedReason ?? state?.reason;
     const standalone = state?.captureMode === 'standalone';
     const selected = picker.display();
-    const captureAllowed = active && !!state?.bound && (standalone ? !!(state.standaloneGranted ||
-      (state.calibrationDisplayId && (!selected || selected === state.calibrationDisplayId)))
+    const access = standaloneReadAccess(state, selected);
+    const captureAllowed = active && !!state?.bound && (standalone ? access.calibration
       : captureIssue !== 'view-disabled' && captureIssue !== 'observation-disabled' && captureIssue !== 'view-permission');
     const calibrationDisplay = state?.calibrationDisplayId || state?.configuredDisplayId || '';
     const identitySource = captureAllowed && state ? JSON.stringify([state.captureMode, calibrationDisplay, state.startupCheck.source?.topologyRevision]) : null;
-    identity.update(active ? state?.detection.config.nickname : undefined, identitySource, busy || calibrationBusy || quickCalibration.locked(),
+    identity.update(active ? state?.detection.config.nickname : undefined, identitySource, busy || calibrationBusy || quickCalibration.locked() || savedCalibration.pending(),
       state?.identityDebug);
-    quickCalibration.update(captureAllowed, busy || calibrationBusy || identity.pending(), state?.calibrationHotkey, state ? {
+    quickCalibration.update(captureAllowed, busy || calibrationBusy || identity.pending() || savedCalibration.pending(), state?.calibrationHotkey, state ? {
       displayId: calibrationDisplay, topologyRevision: state.startupCheck.source?.topologyRevision,
       gameAspectRatio: state.gameAspectRatio, combat: state.detection.config.calibration, loot: state.loot.config.calibration,
     } : undefined, (standalone && (!state?.calibrationHotkey || !!state.calibrationDisplayId)) || state?.captureMode === 'unsupported');
-    const locked = busy || quickCalibration.locked() || identity.pending();
+    savedCalibration.update(active ? state : null, busy || calibrationBusy || quickCalibration.locked() || identity.pending());
+    const locked = busy || quickCalibration.locked() || identity.pending() || savedCalibration.pending();
     picker.update(state, locked, choosingObservationScreen ? 'observe' : !setup.element.hidden ? 'calibration' : 'closed');
     setup.update(state, locked, standalone && !captureAllowed, picker.displayInfo());
     speechEnabled.input.disabled = speechProbability.disabled = speechCooldown.disabled = speechStyle.disabled = locked || !active;
@@ -768,32 +822,35 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     const pausing = !!state?.actions.pause && !state.actions.start;
     const incomplete = !!state && (setupIssues(state, picker.displayInfo()).length > 0 || (!setup.element.hidden && setup.pending()));
     const mayConfigure = !!state && setupIssues(state).length > 0;
-    if (state) updatePlaybackStatus(state, setupIssues(state, picker.displayInfo()).length > 0);
+    const hasPermission = access.observation;
+    if (state) updatePlaybackStatus(state, setupIssues(state, picker.displayInfo()).length > 0, captureAllowed, hasPermission);
     const needsScreen = status.dataset.observerOverall === 'permission';
-    const mode = pausing ? 'pause' : incomplete || needsScreen ? 'setup' : 'start';
-    if (play.dataset.mode !== mode) {
-      play.dataset.mode = mode;
-      playLabel.textContent = playCaption.textContent = pausing ? S.pause : S.start;
-      const attention = incomplete ? V.incomplete : needsScreen ? V.needsScreen : '';
-      play.setAttribute('aria-label', pausing ? S.pause : attention ? `${S.start} · ${attention}` : S.start);
-      play.title = play.getAttribute('aria-label')!;
-    }
-    play.disabled = (pausing ? busy : locked) || !active || state?.captureMode === 'unsupported'
-      || (!pausing && !standalone && !state?.actions.start && !mayConfigure);
+    const needsObservationAccess = standalone && !hasPermission;
+    const mode = pausing ? 'pause' : incomplete || needsScreen || needsObservationAccess ? 'setup' : 'start';
+    play.dataset.mode = mode;
+    setText(playLabel, pausing ? S.pause : S.start);
+    setText(playCaption, pausing ? S.pause : S.start);
+    const attention = needsScreen ? V.needsScreen : incomplete ? V.incomplete : needsObservationAccess ? captureLabels.grant : '';
+    const playTitle = pausing ? S.pause : attention ? `${S.start} · ${attention}` : S.start;
+    if (play.getAttribute('aria-label') !== playTitle) play.setAttribute('aria-label', playTitle);
+    if (play.title !== playTitle) play.title = playTitle;
+    play.disabled = (pausing ? busy || savedCalibration.pending() : locked) || !active || state?.captureMode === 'unsupported'
+      || (!pausing && !state?.actions.start && (standalone ? hasPermission && !incomplete : !mayConfigure));
     configureSetup.disabled = statusJump.disabled = !active || locked;
     stop.hidden = !pendingGrant && !state?.actions.stop;
-    stop.disabled = !pendingGrant && (busy || !active || !state?.actions.stop);
+    stop.disabled = savedCalibration.pending() || (!pendingGrant && (busy || !active || !state?.actions.stop));
     simulate.disabled = locked || !active || !state?.actions.simulate;
     kind.disabled = simulate.disabled;
-    refresh.disabled = busy || quickCalibration.pending() || polling;
+    refresh.disabled = busy || quickCalibration.pending() || savedCalibration.pending() || polling;
     const event = latest();
     for (const slot of imageSlots) slot.button.disabled = locked || slot.busy || !active || state?.phase !== 'running' || !event
       || event.status === 'dropped' || event.generation !== state.generation || Date.parse(event.validUntil) <= Date.now();
   }
-  function updatePlaybackStatus(value: DeltaState, incomplete: boolean) {
+  function updatePlaybackStatus(value: DeltaState, incomplete: boolean, canRead: boolean, canObserve: boolean) {
     const cause = value.reason && !['stopped', 'paused'].includes(value.reason) ? value.reason : value.startBlockedReason;
     const permission = cause === 'view-permission';
-    const detail = cause && cause !== 'unbound' ? S.reasons[cause] : '';
+    const standalone = value.captureMode === 'standalone';
+    const detail = cause && cause !== 'unbound' && !(standalone && permission) ? S.reasons[cause] : '';
     let code: string, title: string, hint = detail;
     if (value.phase === 'error') { code = 'error'; title = S.phases.error; }
     else if (value.phase === 'unbound' || value.captureMode === 'unsupported') {
@@ -802,7 +859,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       code = 'blocked'; title = S.phases.blocked;
     } else if (value.intent === 'paused' && value.phase === 'stopped') {
       code = 'paused'; title = S.reasons.paused;
-    } else if (permission || (value.captureMode === 'standalone' && !value.standaloneGranted)) {
+    } else if (standalone ? !canRead : permission) {
       code = 'permission'; title = V.needsScreen;
       if (incomplete) hint = V.incomplete;
       else if (value.captureMode === 'standalone') hint = '';
@@ -810,14 +867,15 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       code = value.phase; title = S.phases[value.phase];
       if (incomplete) hint = V.incomplete;
     } else if (incomplete) { code = 'setup'; title = V.incomplete; }
+    else if (standalone && !canObserve) { code = 'calibration'; title = V.canCalibrate; hint = captureLabels.calibrationReady; }
     else if (value.actions.start) { code = 'ready'; title = V.canObserve; }
     else { code = 'blocked'; title = S.phases.blocked; }
     setText(status, title);
     status.dataset.observerOverall = code;
     status.dataset.phase = value.phase;
     setText(reason, hint);
-    statusJump.hidden = !(code === 'setup' || (code === 'permission' && (incomplete || value.captureMode === 'standalone')));
-    const jumpLabel = incomplete ? Q.fix : captureLabels.choose;
+    statusJump.hidden = !(code === 'setup' || code === 'calibration' || (code === 'permission' && (incomplete || standalone)));
+    const jumpLabel = incomplete ? Q.fix : code === 'calibration' ? captureLabels.grant : captureLabels.choose;
     if (statusJump.title !== jumpLabel) { statusJump.title = jumpLabel; statusJump.setAttribute('aria-label', jumpLabel); }
   }
   function render(value: DeltaState): void {
@@ -901,8 +959,9 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     setText(detectionStatus, value.detection.phase === 'ready' ? V.watchCombat : D.phases[value.detection.phase]);
     detectionStatus.dataset.detectionPhase = value.detection.phase;
     setText(detectionReason, value.detection.reason ? D.reasons[value.detection.reason] : '');
-    const calibrated = value.detection.config.calibration && !['source-changed', 'calibration-required', 'roi-too-large'].includes(value.detection.reason ?? '');
-    setText(calibrationStatus, calibrated ? `${D.calibrated} ${value.detection.config.calibration?.personalFeedbackRoi ? D.personalSaved : D.personalAbsent}` : D.uncalibrated);
+    const combatCalibration = savedCalibrationState(value, 'combat');
+    setText(calibrationStatus, [savedText.statuses[combatCalibration.status],
+      combatCalibration.status === 'missing' ? '' : value.detection.config.calibration?.personalFeedbackRoi ? D.personalSaved : D.personalAbsent].filter(Boolean).join(' '));
     for (const { key, value: element } of diagnosticValues) {
       setText(element, key === 'engine' ? value.detection.engine ?? D.noEngine : key === 'languages'
         ? value.detection.availableLanguages.join(', ') || D.noEngine : String(value.detection[key]));
@@ -914,8 +973,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     setText(lootReason, lootStateReason === 'language-conflict' ? L.languageConflict : lootStateReason === 'roi-too-large' ? L.limits
       : lootStateReason === 'calibration-required' ? L.uncalibrated : lootStateReason ? D.reasons[lootStateReason] : '');
     setText(lootScene, `${L.scene} · ${L.scenes[value.loot.scene ?? 'unknown']}`);
-    const lootCalibrated = value.loot.config.calibration && !['source-changed', 'calibration-required', 'roi-too-large'].includes(lootStateReason ?? '');
-    setText(lootCalibrationStatus, lootCalibrated ? L.calibrated : L.uncalibrated);
+    setText(lootCalibrationStatus, savedText.statuses[savedCalibrationState(value, 'loot').status]);
     for (const { key, value: element } of lootDiagnosticValues) {
       setText(element, key === 'engine' ? value.loot.engine ?? D.noEngine : key === 'languages'
         ? value.loot.availableLanguages.join(', ') || D.noEngine : String(value.loot[key]));
@@ -988,7 +1046,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     if (!signal.aborted && expectedGeneration === generation && read >= appliedRead) { appliedRead = read; render(value); }
   }
   async function refreshState(): Promise<void> {
-    if (polling || busy || quickCalibration.pending() || signal.aborted) return;
+    if (polling || busy || quickCalibration.pending() || savedCalibration.pending() || signal.aborted) return;
     polling = true;
     const expected = generation;
     updateControls();
@@ -996,23 +1054,23 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
     catch (error) { if (!signal.aborted && expected === generation) showUnavailable(S.stateFailed(errorText(error))); }
     finally { polling = false; if (!signal.aborted) updateControls(); }
   }
-  async function perform(action: Action, selection?: { id: string; trigger: HTMLButtonElement }): Promise<void> {
+  async function perform(action: Action): Promise<void> {
     const cancelsGrant = pendingGrant && action === 'stop';
     if (!state || (busy && !cancelsGrant) || signal.aborted) return;
     const revokesAccess = state.captureMode === 'standalone' && state.standaloneGranted && action !== 'start';
-    if (!cancelsGrant && ((!revokesAccess && quickCalibration.locked()) || (selection ? selection.trigger.disabled : !state.actions[action]))) return;
+    if (!cancelsGrant && ((!revokesAccess && quickCalibration.locked()) || !state.actions[action])) return;
     const doc = sheet.el.ownerDocument;
-    const trigger = selection?.trigger ?? (action === 'stop' ? stop : play);
+    const trigger = action === 'stop' ? stop : play;
     const hadFocus = doc.activeElement === trigger;
     const expected = ++generation;
-    pendingGrant = !!selection;
+    pendingGrant = false;
     busy = true;
     clearImages();
     clearCalibration();
     eventMessage.textContent = '';
     updateControls();
     try {
-      const value = selection ? await invoke('startStandalone', selection.id) : await invoke(action);
+      const value = await invoke(action);
       if (!signal.aborted && expected === generation) {
         choosingObservationScreen = false;
         setup.element.hidden = true; setupBack.hidden = true; setup.reset();
@@ -1147,7 +1205,8 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       if (!signal.aborted) { knowledgeMessage.textContent = errorText(error); knowledgeMessage.classList.add('bad'); }
     } finally { busy = false; if (!signal.aborted) updateControls(); }
   }
-  async function showCalibration(purpose: 'feed' | 'items' = 'feed', calibrationFrameId?: string): Promise<void> {
+  async function showCalibration(purpose: 'feed' | 'items' = 'feed', calibrationFrameId?: string,
+    candidates?: readonly DeltaCalibrationVisualCandidate[]): Promise<void> {
     if (previewCalibration.disabled || !state || signal.aborted) return;
     const doc = sheet.el.ownerDocument;
     const hadFocus = doc.activeElement === previewCalibration;
@@ -1173,6 +1232,7 @@ export function observerView(ctx: ObserverViewContext, row?: Row): HTMLElement {
       if (value.phase === 'running' && value.source ? !sameDeltaDisplay(value.source, frame.display)
         : (value.calibrationDisplayId || value.configuredDisplayId) && (value.calibrationDisplayId || value.configuredDisplayId) !== frame.display.id) return;
       calibrationFrame = frame;
+      if (calibrationFrameId === frame.frameId) manualCandidates.draw(candidates);
       calibrationUrl = URL.createObjectURL(blob);
       calibrationImage.src = calibrationUrl;
       calibrationImage.dataset.displayId = frame.display.id;

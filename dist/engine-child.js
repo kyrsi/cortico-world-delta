@@ -1218,7 +1218,7 @@ var require_decoder = __commonJS({
         }
         return code[0].children;
       }
-      function decodeScan(data, offset, frame, components, resetInterval, spectralStart, spectralEnd, successivePrev, successive, opts) {
+      function decodeScan(data, offset, frame, components2, resetInterval, spectralStart, spectralEnd, successivePrev, successive, opts) {
         var precision = frame.precision;
         var samplesPerLine = frame.samplesPerLine;
         var scanLines = frame.scanLines;
@@ -1393,7 +1393,7 @@ var require_decoder = __commonJS({
             return;
           decode2(component2, component2.blocks[blockRow][blockCol]);
         }
-        var componentsLength = components.length;
+        var componentsLength = components2.length;
         var component, i, j, k, n;
         var decodeFn;
         if (progressive) {
@@ -1407,7 +1407,7 @@ var require_decoder = __commonJS({
         var mcu = 0, marker;
         var mcuExpected;
         if (componentsLength == 1) {
-          mcuExpected = components[0].blocksPerLine * components[0].blocksPerColumn;
+          mcuExpected = components2[0].blocksPerLine * components2[0].blocksPerColumn;
         } else {
           mcuExpected = mcusPerLine * frame.mcusPerColumn;
         }
@@ -1415,10 +1415,10 @@ var require_decoder = __commonJS({
         var h, v;
         while (mcu < mcuExpected) {
           for (i = 0; i < componentsLength; i++)
-            components[i].pred = 0;
+            components2[i].pred = 0;
           eobrun = 0;
           if (componentsLength == 1) {
-            component = components[0];
+            component = components2[0];
             for (n = 0; n < resetInterval; n++) {
               decodeBlock(component, decodeFn, mcu);
               mcu++;
@@ -1426,7 +1426,7 @@ var require_decoder = __commonJS({
           } else {
             for (n = 0; n < resetInterval; n++) {
               for (i = 0; i < componentsLength; i++) {
-                component = components[i];
+                component = components2[i];
                 h = component.h;
                 v = component.v;
                 for (j = 0; j < v; j++) {
@@ -1850,13 +1850,13 @@ var require_decoder = __commonJS({
               case 65498:
                 var scanLength = readUint16();
                 var selectorsCount = data[offset++];
-                var components = [], component;
+                var components2 = [], component;
                 for (i = 0; i < selectorsCount; i++) {
                   component = frame.components[data[offset++]];
                   var tableSpec = data[offset++];
                   component.huffmanTableDC = huffmanTablesDC[tableSpec >> 4];
                   component.huffmanTableAC = huffmanTablesAC[tableSpec & 15];
-                  components.push(component);
+                  components2.push(component);
                 }
                 var spectralStart = data[offset++];
                 var spectralEnd = data[offset++];
@@ -1865,7 +1865,7 @@ var require_decoder = __commonJS({
                   data,
                   offset,
                   frame,
-                  components,
+                  components2,
                   resetInterval,
                   spectralStart,
                   spectralEnd,
@@ -2582,21 +2582,21 @@ function doubleOcrRaster(gray, sourceWidth, sourceHeight) {
   }
   return { width, height, bgra };
 }
-function restorePersonalLayout(layout, raster) {
+function restorePersonalLayout(layout, raster2) {
   const box = (input) => {
-    const x = Math.max(0, Math.min(raster.sourceWidth, input.x / 2 - PAD));
-    const y = Math.max(0, Math.min(raster.sourceHeight, input.y / 2 - PAD + raster.offsetY));
+    const x = Math.max(0, Math.min(raster2.sourceWidth, input.x / 2 - PAD));
+    const y = Math.max(0, Math.min(raster2.sourceHeight, input.y / 2 - PAD + raster2.offsetY));
     return {
       x,
       y,
-      width: Math.max(0, Math.min(raster.sourceWidth, (input.x + input.width) / 2 - PAD) - x),
-      height: Math.max(0, Math.min(raster.sourceHeight, (input.y + input.height) / 2 - PAD + raster.offsetY) - y)
+      width: Math.max(0, Math.min(raster2.sourceWidth, (input.x + input.width) / 2 - PAD) - x),
+      height: Math.max(0, Math.min(raster2.sourceHeight, (input.y + input.height) / 2 - PAD + raster2.offsetY) - y)
     };
   };
   let truncated = layout.truncated;
   const lines = layout.lines.map((line) => ({ ...line, box: box(line.box), words: line.words.map((word) => ({ ...word, box: box(word.box) })) }));
   if (lines.some((line) => line.words.some((word) => word.box.width <= 0 || word.box.height <= 0))) truncated = true;
-  return { width: raster.sourceWidth, height: raster.sourceHeight, truncated, lines };
+  return { width: raster2.sourceWidth, height: raster2.sourceHeight, truncated, lines };
 }
 
 // src/personal-notification.ts
@@ -2664,7 +2664,7 @@ function createPersonalSignature(region, action, target) {
   return lightCount >= 16 ? signature("light", pixels) : null;
 }
 function covered(a, b, offsetY = 0) {
-  let count = 0, overlap = 0;
+  let count = 0, overlap2 = 0;
   for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) {
     if (!a.pixels[y * a.width + x]) continue;
     count++;
@@ -2675,9 +2675,9 @@ function covered(a, b, offsetY = 0) {
         break;
       }
     }
-    if (found) overlap++;
+    if (found) overlap2++;
   }
-  return count ? overlap / count : 0;
+  return count ? overlap2 / count : 0;
 }
 function samePersonalSignature(a, b) {
   if (!a || !b) return a === b;
@@ -2802,8 +2802,8 @@ function parseDetection(lines, nickname, language) {
   return matches.size === 1 ? [...matches.values()][0] : null;
 }
 function sameBaseline(a, b) {
-  const height = Math.max(a.height, b.height), overlap = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
-  return Math.min(a.height, b.height) >= height / 2 && overlap >= Math.min(a.height, b.height) * 0.6 && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) <= height * 0.35;
+  const height = Math.max(a.height, b.height), overlap2 = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return Math.min(a.height, b.height) >= height / 2 && overlap2 >= Math.min(a.height, b.height) * 0.6 && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) <= height * 0.35;
 }
 function joinedTextAt(words, boundary) {
   let offset = 0;
@@ -3091,13 +3091,13 @@ var Detector = class {
     let pixels = 0;
     for (const kind of PERSONAL_TEXT_FALLBACKS) {
       if (this.recognitionStopped()) return [];
-      const raster = personalTextRaster(region, kind);
-      if (!raster) continue;
-      pixels += raster.region.width * raster.region.height;
+      const raster2 = personalTextRaster(region, kind);
+      if (!raster2) continue;
+      pixels += raster2.region.width * raster2.region.height;
       if (pixels > PERSONAL_TEXT_FALLBACK_LIMITS.maxTotalPixels || pixels + region.width * region.height > PERSONAL_TEXT_FALLBACK_LIMITS.maxScanPixels) break;
-      const layout2 = await this.ocr.recognizeLayout(raster.region);
+      const layout2 = await this.ocr.recognizeLayout(raster2.region);
       if (this.recognitionStopped()) return [];
-      const restored = restorePersonalLayout(layout2, raster);
+      const restored = restorePersonalLayout(layout2, raster2);
       layouts.push(restored);
       for (const match of this.matches(restored)) if (match.recognition.kind === "personal-feedback-text" && !matches.some((candidate) => candidate.personalAction && match.personalAction && sameBaseline(candidate.personalAction, match.personalAction))) {
         matches.push({ ...match, recognition: { ...match.recognition, preprocessing: kind } });
@@ -3257,8 +3257,8 @@ function mergedCardFallback(region, mask, width, height, scale, minimum, result)
       height: Math.min(region.height, Math.ceil((bottom + 1) * scale)) - Math.floor(top * scale)
     };
     if (result.some(({ box: prior }) => {
-      const overlap = Math.max(0, Math.min(box.x + box.width, prior.x + prior.width) - Math.max(box.x, prior.x)) * Math.max(0, Math.min(box.y + box.height, prior.y + prior.height) - Math.max(box.y, prior.y));
-      return overlap >= Math.min(box.width * box.height, prior.width * prior.height) * 0.8;
+      const overlap2 = Math.max(0, Math.min(box.x + box.width, prior.x + prior.width) - Math.max(box.x, prior.x)) * Math.max(0, Math.min(box.y + box.height, prior.y + prior.height) - Math.max(box.y, prior.y));
+      return overlap2 >= Math.min(box.width * box.height, prior.width * prior.height) * 0.8;
     }) || !hasCardBorder(region, box, scale)) continue;
     result.push(itemCandidate(region, box));
     if (result.length >= DELTA_MAX_LOOT_CANDIDATES) return;
@@ -3660,10 +3660,10 @@ function header(edges, text) {
   const lower = lines(text.y + h, text.y + 2.2 * h);
   let best = -Infinity, result;
   for (const top of upper) for (const bottom of lower) {
-    const overlap = (Math.min(top.right, bottom.right) - Math.max(top.left, bottom.left)) / (Math.max(top.right, bottom.right) - Math.min(top.left, bottom.left));
+    const overlap2 = (Math.min(top.right, bottom.right) - Math.max(top.left, bottom.left)) / (Math.max(top.right, bottom.right) - Math.min(top.left, bottom.left));
     const separation = bottom.y - top.y;
-    if (overlap < 0.94 || separation < 1.25 * h || separation > 3 * h) continue;
-    const score = 3 * overlap + (medianContrast(edges, top) + medianContrast(edges, bottom)) / 60 - Math.abs(separation - 2 * h) / (3 * h);
+    if (overlap2 < 0.94 || separation < 1.25 * h || separation > 3 * h) continue;
+    const score = 3 * overlap2 + (medianContrast(edges, top) + medianContrast(edges, bottom)) / 60 - Math.abs(separation - 2 * h) / (3 * h);
     if (score <= best) continue;
     best = score;
     const x = Math.round((top.left + bottom.left) / 2);
@@ -3774,6 +3774,239 @@ function calibrationViewports(frame, aspectRatio) {
   return [hintedViewport(frame, aspectRatio), letterboxedViewport(frame), { x: 0, y: 0, width: frame.width, height: frame.height }];
 }
 
+// src/calibration-visual.ts
+var CALIBRATION_VISUAL_LIMITS = {
+  maxSide: 960,
+  maxViewports: 3,
+  maxScanPixels: 3e6,
+  maxCandidatesPerCorner: 2,
+  maxOcrCalls: 4,
+  maxOcrPixels: 7e6
+};
+function overlap(a, b) {
+  const area = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  return area / Math.min(a.width * a.height, b.width * b.height);
+}
+function sameVisualControl(a, b) {
+  return a.kind === b.kind && overlap(a.controlBox, b.controlBox) >= 0.7;
+}
+function clip(box, width, height) {
+  const x = Math.max(0, Math.floor(box.x)), y = Math.max(0, Math.floor(box.y));
+  return {
+    x,
+    y,
+    width: Math.max(0, Math.min(width, Math.ceil(box.x + box.width)) - x),
+    height: Math.max(0, Math.min(height, Math.ceil(box.y + box.height)) - y)
+  };
+}
+function texture(gray, width, height, bounds) {
+  const box = clip(bounds, width, height);
+  let transitions = 0, rows = 0;
+  for (let y = box.y; y < box.y + box.height; y++) {
+    let row = 0;
+    for (let x = box.x + 1; x < box.x + box.width; x++) {
+      if (Math.abs(gray[y * width + x] - gray[y * width + x - 1]) >= 24) row++;
+    }
+    transitions += row;
+    if (row >= 3) rows++;
+  }
+  return transitions >= 12 && rows >= Math.max(2, box.height * 0.12) && transitions < box.width * box.height * 0.45;
+}
+function textBand(gray, width, height, bounds) {
+  const box = clip(bounds, width, height), inset = Math.max(2, Math.floor(box.width * 0.07));
+  const bands = [];
+  let band = null;
+  for (let y = box.y + 2; y < box.y + box.height - 2; y++) {
+    let edges = 0;
+    for (let x = box.x + inset + 1; x < box.x + box.width - inset; x++) {
+      if (Math.abs(gray[y * width + x] - gray[y * width + x - 1]) >= 24) edges++;
+    }
+    if (edges >= 3) {
+      if (!band || y - band.y - band.height > 1) {
+        band = { y, height: 1, edges: 0 };
+        bands.push(band);
+      }
+      band.height = y - band.y + 1;
+      band.edges += edges;
+    }
+  }
+  const center = box.y + box.height / 2;
+  bands.sort((a, b) => b.edges - a.edges || Math.abs(a.y + a.height / 2 - center) - Math.abs(b.y + b.height / 2 - center));
+  const best = bands[0];
+  if (!best || best.height < 2) return box;
+  const pad = Math.max(2, Math.ceil(best.height * 0.3));
+  return clip({
+    x: box.x + inset,
+    y: Math.max(box.y, best.y - pad),
+    width: box.width - 2 * inset,
+    height: Math.min(box.y + box.height, best.y + best.height + pad) - Math.max(box.y, best.y - pad)
+  }, width, height);
+}
+function raster(frame, area, check) {
+  const scale = Math.min(1, CALIBRATION_VISUAL_LIMITS.maxSide / Math.max(area.width, area.height));
+  const width = Math.max(1, Math.floor(area.width * scale)), height = Math.max(1, Math.floor(area.height * scale));
+  const green = new Uint8Array(width * height), gray = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    if (y % 16 === 0) check();
+    for (let x = 0; x < width; x++) {
+      const at = ((area.y + Math.floor(y * area.height / height)) * frame.width + area.x + Math.floor(x * area.width / width)) * 4;
+      const b = frame.bgra[at], g = frame.bgra[at + 1], r = frame.bgra[at + 2];
+      green[y * width + x] = uiGreen(b, g, r) ? 1 : 0;
+      gray[y * width + x] = bgraGray(b, g, r);
+    }
+  }
+  return { width, height, green, gray };
+}
+function components(mask, width, height, check) {
+  const queue = new Int32Array(mask.length), result = [];
+  for (let first = 0; first < mask.length; first++) {
+    if (first % (width * 16) === 0) check();
+    if (mask[first] !== 1) continue;
+    let head = 0, tail = 1, left = first % width, right = left, top = Math.floor(first / width), bottom = top;
+    queue[0] = first;
+    mask[first] = 0;
+    while (head < tail) {
+      if (head % 4096 === 0) check();
+      const at = queue[head++], x = at % width, y = Math.floor(at / width);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      for (const next of [x > 0 ? at - 1 : -1, x + 1 < width ? at + 1 : -1, at - width, at + width]) {
+        if (next >= 0 && next < mask.length && mask[next] === 1) {
+          mask[next] = 0;
+          queue[tail++] = next;
+        }
+      }
+    }
+    if (tail >= 4) result.push({ x: left, y: top, width: right - left + 1, height: bottom - top + 1 });
+  }
+  return result;
+}
+function adjacentDarkControl(gray, width, height, button) {
+  const top = Math.max(2, button.y), bottom = Math.min(height - 3, button.y + button.height - 1);
+  if (bottom <= top) return null;
+  const edge = (x, y) => Math.max(
+    Math.abs(gray[y * width + x] - gray[(y - 2) * width + x]),
+    Math.abs(gray[y * width + x] - gray[(y + 2) * width + x]),
+    Math.abs(gray[(y - 1) * width + x] - gray[(y + 1) * width + x])
+  ) >= 20;
+  const minimum = Math.max(1, Math.floor(button.x - Math.min(button.width * 1.5, width * 0.18)));
+  let left = button.x, gaps = 0, supported = 0;
+  for (let x = button.x - 1; x >= minimum; x--) {
+    if (edge(x, top) && edge(x, bottom)) {
+      left = x;
+      gaps = 0;
+      supported++;
+    } else if (++gaps > 3) break;
+  }
+  const span = button.x - left;
+  if (span < button.height * 1.2 || supported < span * 0.7) return null;
+  let vertical = 0;
+  for (let y = top + 2; y < bottom - 1; y++) {
+    if (Math.abs(gray[y * width + left] - gray[y * width + left - 1]) >= 20 || Math.abs(gray[y * width + left + 1] - gray[y * width + left - 1]) >= 20) vertical++;
+  }
+  if (vertical < (bottom - top) * 0.45 || !texture(
+    gray,
+    width,
+    height,
+    { x: left + 2, y: top + 2, width: span - 4, height: bottom - top - 3 }
+  )) return null;
+  return { x: left, y: button.y, width: span, height: button.height };
+}
+function viewportCandidates(frame, area, check) {
+  const { width, height, green, gray } = raster(frame, area, check);
+  const shapes = components(green, width, height, check), found = [];
+  const sourceBox2 = (box) => {
+    const x = area.x + Math.floor(box.x * area.width / width), y = area.y + Math.floor(box.y * area.height / height);
+    return {
+      x,
+      y,
+      width: Math.min(area.x + area.width, area.x + Math.ceil((box.x + box.width) * area.width / width)) - x,
+      height: Math.min(area.y + area.height, area.y + Math.ceil((box.y + box.height) * area.height / height)) - y
+    };
+  };
+  for (const shape of shapes) {
+    check();
+    const ratio = shape.width / shape.height, cx = shape.x + shape.width / 2, cy = shape.y + shape.height / 2;
+    if (cx > 0.015 * width && cx < 0.36 * width && cy > 8e-3 * height && cy < 0.25 * height && shape.width >= 0.025 * width && shape.width <= 0.22 * width) {
+      const underline = shape.height <= Math.max(3, 0.012 * height) && ratio >= 4;
+      const outlined = shape.height >= 0.018 * height && shape.height <= 0.09 * height && ratio >= 1.8 && ratio <= 12;
+      if (underline || outlined) {
+        const textHeight = Math.min(0.085 * height, Math.max(0.025 * height, shape.width * 0.38));
+        const control2 = clip(underline ? { ...shape, y: shape.y - textHeight, height: textHeight + shape.height } : shape, width, height);
+        const text = underline ? { ...control2, height: Math.max(1, control2.height - shape.height - 1) } : { x: control2.x + 2, y: control2.y + 2, width: control2.width - 4, height: control2.height - 4 };
+        if (texture(gray, width, height, text)) {
+          const crop2 = textBand(gray, width, height, text);
+          found.push({ kind: "start", viewport: area, controlBox: sourceBox2(control2), textCrop: sourceBox2(crop2), score: 2 - cy / height });
+        }
+      }
+    }
+    if (cx < 0.58 * width || cy < 0.65 * height || cy > 0.98 * height || shape.width < 0.045 * width || shape.width > 0.34 * width || shape.height < 0.018 * height || shape.height > 0.12 * height || ratio < 2 || ratio > 16) continue;
+    const inset = Math.max(2, shape.height * 0.16);
+    if (!texture(gray, width, height, { x: shape.x + inset, y: shape.y + inset, width: shape.width - 2 * inset, height: shape.height - 2 * inset })) continue;
+    let control = shape;
+    for (const neighbor of shapes) {
+      const gap = shape.x - neighbor.x - neighbor.width;
+      if (neighbor === shape || gap < 0 || gap > shape.height * 0.8 || neighbor.width < shape.height || neighbor.height < shape.height * 0.6 || neighbor.height > shape.height * 1.4 || Math.abs(neighbor.y - shape.y) > shape.height * 0.2) continue;
+      control = unionRect(control, neighbor);
+    }
+    const dark = adjacentDarkControl(gray, width, height, control);
+    if (dark) control = unionRect(control, dark);
+    const left = Math.min(shape.width * 0.8, width * 0.14), pad = Math.max(2, shape.height * 0.35);
+    const crop = textBand(
+      gray,
+      width,
+      height,
+      clip({ x: control.x - left, y: control.y + 1, width: control.width + left + pad, height: control.height - 2 }, width, height)
+    );
+    found.push({ kind: "actions", viewport: area, controlBox: sourceBox2(control), textCrop: sourceBox2(crop), score: 1 + cy / height });
+  }
+  found.sort((a, b) => b.score - a.score);
+  return { found: found.filter((candidate, index) => !found.slice(0, index).some((prior) => sameVisualControl(prior, candidate))), pixels: width * height };
+}
+function findVisualCalibrationCandidates(frame, aspectRatio, check = () => {
+}) {
+  const areas = calibrationViewports(frame, aspectRatio).filter((area, index, all2) => !all2.slice(0, index).some((prior) => prior.x === area.x && prior.y === area.y && prior.width === area.width && prior.height === area.height)).slice(0, CALIBRATION_VISUAL_LIMITS.maxViewports);
+  const all = [], pairs = [];
+  let scanPixels = 0, overflow = false;
+  for (const area of areas) {
+    check();
+    const size = Math.min(1, CALIBRATION_VISUAL_LIMITS.maxSide / Math.max(area.width, area.height));
+    if (scanPixels + Math.floor(area.width * size) * Math.floor(area.height * size) > CALIBRATION_VISUAL_LIMITS.maxScanPixels) break;
+    const result = viewportCandidates(frame, area, check);
+    scanPixels += result.pixels;
+    all.push(...result.found);
+    const starts = result.found.filter((candidate) => candidate.kind === "start").slice(0, CALIBRATION_VISUAL_LIMITS.maxCandidatesPerCorner);
+    const actions = result.found.filter((candidate) => candidate.kind === "actions").slice(0, CALIBRATION_VISUAL_LIMITS.maxCandidatesPerCorner);
+    if (starts.length + actions.length < result.found.length) overflow = true;
+    for (const start2 of starts) for (const action of actions) {
+      const a = start2.controlBox, b = action.controlBox, ratio = a.height / b.height;
+      if (b.x <= a.x + a.width || b.y <= a.y + a.height * 3 || ratio < 0.2 || ratio > 3) continue;
+      if (!pairs.some((prior) => sameVisualControl(prior[0], start2) && sameVisualControl(prior[1], action))) pairs.push([start2, action]);
+    }
+  }
+  pairs.sort((a, b) => b[0].score + b[1].score - a[0].score - a[1].score);
+  const candidates = [];
+  for (const candidate of [...pairs.flat(), ...all]) {
+    if (candidates.filter((prior) => prior.kind === candidate.kind).length >= CALIBRATION_VISUAL_LIMITS.maxCandidatesPerCorner || candidates.some((prior) => sameVisualControl(prior, candidate))) continue;
+    candidates.push(candidate);
+  }
+  return { candidates, pair: !overflow && pairs.length === 1 ? pairs[0] : null, ambiguous: overflow || pairs.length > 1, scanPixels };
+}
+function visualCandidateMetadata(candidate, frame) {
+  const normalized3 = (box) => ({
+    x: box.x / frame.width,
+    y: box.y / frame.height,
+    width: box.width / frame.width,
+    height: box.height / frame.height
+  });
+  return { kind: candidate.kind, viewport: normalized3(candidate.viewport), controlBox: normalized3(candidate.controlBox), textCrop: normalized3(candidate.textCrop) };
+}
+function visualEvidence(reason) {
+  return { candidates: [], reason, ocrCalls: 0, ocrPixels: 0, scanPixels: 0, elapsedMs: 0 };
+}
+
 // src/preparation-text.ts
 var targets = { start: "\u5F00\u59CB\u6E38\u620F", solo: "\u884C\u524D\u5907\u6218" };
 function orderedMatches(text, target) {
@@ -3817,10 +4050,11 @@ var labels = {
   start: /^[开犴]始游戏$/u,
   gear: /^配装$/u,
   deploy: /^出发$/u,
-  squad: /^出发[[(]?[1-3彐]\/([23彐引])[\])]?$/u,
+  squad: /^(?:出发[[(]?[1-3彐]\/([23彐引])[\])]?|准备[[(]?(?:[12]\/2|[1-3]\/3)[\])]?)$/u,
   solo: /^行前备战$/u,
   mode: /^端游对局[一、]?$/u,
   matching: /^(匹配成功|正在匹配|正在搜索对局)$/u,
+  otherMode: /^开始行动$/u,
   safe: /^(安全箱|保险箱|safebox|securecontainer)$/u
 };
 var labelPatterns = Object.entries(labels);
@@ -3895,8 +4129,7 @@ function matchingBanner(frame, start2, action) {
   }
   return false;
 }
-function preparation(frame, anchors) {
-  if (anchors.some(({ label }) => label === "matching")) return null;
+function preparationActions(anchors) {
   const boxes = (name) => anchors.filter(({ label }) => label === name).map(({ box }) => box);
   const actions = boxes("solo"), modes = boxes("mode");
   for (const gear of boxes("gear")) {
@@ -3906,7 +4139,13 @@ function preparation(frame, anchors) {
       if (gap >= 0 && gap <= 8 * Math.max(button.width, gear.width) && Math.abs(gear.y + gear.height / 2 - button.y - button.height / 2) <= Math.max(button.height, gear.height)) actions.push(unionRect(gear, button));
     }
   }
-  for (const start2 of boxes("start")) for (const action of actions) {
+  return actions;
+}
+function preparation(frame, anchors) {
+  if (anchors.some(({ label }) => label === "matching")) return null;
+  const actions = preparationActions(anchors);
+  const starts = anchors.filter(({ label }) => label === "start").map(({ box }) => box);
+  for (const start2 of starts) for (const action of actions) {
     if (action.x < start2.x + start2.width || action.y < start2.y + 3 * start2.height || matchingBanner(frame, start2, action)) continue;
     return { scene: "preparation", start: relative(start2, frame), actions: relative(action, frame) };
   }
@@ -3960,7 +4199,15 @@ function preparationFocus(frame, anchors) {
   for (const candidate of active2) retain(candidate);
   return start2 ? candidates : candidates.map((box) => ({ ...box, y: Math.max(0, box.y - 3 * size), height: Math.min(box.y, 3 * size) }));
 }
-async function detectCalibrationAnchors(frame, aspectRatio, ocr2) {
+var deadlineExceeded = /* @__PURE__ */ Symbol("calibration-deadline");
+var visualBudgetExceeded = /* @__PURE__ */ Symbol("visual-budget");
+async function detectCalibrationEvidence(frame, aspectRatio, ocr2, options = {}) {
+  const deadline = options.deadline ?? Date.now() + 6e4;
+  const check = () => {
+    options.signal?.throwIfAborted();
+    if (Date.now() >= deadline) throw deadlineExceeded;
+  };
+  let visual, visualStarted = 0;
   const areas = calibrationViewports(frame, aspectRatio);
   const whole = areas[2];
   const scanned = /* @__PURE__ */ new Set(), anchors = [];
@@ -3978,26 +4225,34 @@ async function detectCalibrationAnchors(frame, aspectRatio, ocr2) {
   function sameCandidate(a, b) {
     return a.label === b.label && Math.abs(a.box.x + a.box.width / 2 - b.box.x - b.box.width / 2) <= Math.max(a.box.width, b.box.width) / 2 && Math.abs(a.box.y + a.box.height / 2 - b.box.y - b.box.height / 2) <= Math.max(a.box.height, b.box.height);
   }
-  async function scan(box, enlarge = false, maxScale = 2.4, collectCandidates = true) {
-    const key = [box.x, box.y, box.width, box.height, enlarge, maxScale].join("/");
+  async function scan(box, enlarge = false, maxScale = 2.4, collectCandidates = true, visualRead = false) {
+    check();
+    const key = [box.x, box.y, box.width, box.height, enlarge, maxScale, visualRead].join("/");
     if (scanned.has(key) || box.width < 2 || box.height < 2) return [];
     scanned.add(key);
-    const raster = scanRaster(frame, box, enlarge, maxScale);
-    const layout = await ocr2.recognizeLayout({ ...frame, ...raster });
+    const raster2 = scanRaster(frame, box, enlarge, maxScale);
+    if (visualRead) {
+      const pixels = raster2.width * raster2.height;
+      if (visual.ocrCalls >= CALIBRATION_VISUAL_LIMITS.maxOcrCalls || visual.ocrPixels + pixels > CALIBRATION_VISUAL_LIMITS.maxOcrPixels) throw visualBudgetExceeded;
+      visual.ocrCalls++;
+      visual.ocrPixels += pixels;
+    }
+    const layout = await ocr2.recognizeLayout({ ...frame, ...raster2 });
+    check();
     if (layout.truncated) return [];
     function sourceBox2(p) {
-      const x = box.x + Math.round(p.x * box.width / raster.width), y = box.y + Math.round(p.y * box.height / raster.height);
-      const right = box.x + Math.round((p.x + p.width) * box.width / raster.width);
-      const bottom = box.y + Math.round((p.y + p.height) * box.height / raster.height);
+      const x = box.x + Math.round(p.x * box.width / raster2.width), y = box.y + Math.round(p.y * box.height / raster2.height);
+      const right = box.x + Math.round((p.x + p.width) * box.width / raster2.width);
+      const bottom = box.y + Math.round((p.y + p.height) * box.height / raster2.height);
       return { x, y, width: right - x, height: bottom - y };
     }
     for (const line of layout.lines) for (const hit of lineAnchors(line)) {
       const measured2 = sourceBox2(hit.box);
       if (measured2.width > 0 && measured2.height > 0) anchors.push({ label: hit.label, box: measured2 });
     }
-    const found2 = layout.lines.flatMap(preparationTextCandidates).map((candidate) => ({ ...candidate, box: sourceBox2(candidate.box) })).filter((candidate) => candidate.box.width > 0 && candidate.box.height > 0 && inSearchArea(candidate));
-    if (collectCandidates) candidates.push(...found2);
-    return found2;
+    const found = layout.lines.flatMap(preparationTextCandidates).map((candidate) => ({ ...candidate, box: sourceBox2(candidate.box) })).filter((candidate) => candidate.box.width > 0 && candidate.box.height > 0 && inSearchArea(candidate));
+    if (collectCandidates) candidates.push(...found);
+    return found;
   }
   async function refinePreparation() {
     candidates.sort((a, b) => b.matched - a.matched);
@@ -4037,41 +4292,113 @@ async function detectCalibrationAnchors(frame, aspectRatio, ocr2) {
     }
     return chosen && { scene: "inventory", loot: { contextRoi: relative(chosen.title, frame), itemsRoi: relative(chosen.items, frame) } };
   }
-  for (const area of areas) {
-    await scan(project(area, { x: 0, y: 0, width: 1 / 3, height: 1 / 3 }));
-    await scan(project(area, { x: 2 / 3, y: 2 / 3, width: 1 / 3, height: 1 / 3 }));
-    await scan(project(area, { x: 0.24, y: 0.49, width: 0.42, height: 0.43 }));
-    const loot = inventory();
-    if (loot) return loot;
-    await scan(project(area, PREPARATION_ROIS.start), true);
-    await scan(project(area, PREPARATION_ROIS.actions), true);
-    if (anchors.some(({ label }) => label === "deploy") && !anchors.some(({ label }) => label === "squad")) await scan(project(area, SOLO_PREPARATION_MODE_ROI), true);
+  async function original() {
+    for (const area of areas) {
+      await scan(project(area, { x: 0, y: 0, width: 1 / 3, height: 1 / 3 }));
+      await scan(project(area, { x: 2 / 3, y: 2 / 3, width: 1 / 3, height: 1 / 3 }));
+      await scan(project(area, { x: 0.24, y: 0.49, width: 0.42, height: 0.43 }));
+      const loot = inventory();
+      if (loot) return loot;
+      await scan(project(area, PREPARATION_ROIS.start), true);
+      await scan(project(area, PREPARATION_ROIS.actions), true);
+      if (anchors.some(({ label }) => label === "deploy") && !anchors.some(({ label }) => label === "squad")) await scan(project(area, SOLO_PREPARATION_MODE_ROI), true);
+      await refinePreparation();
+      const ready = preparation(frame, anchors);
+      if (ready) return ready;
+    }
+    await scan(whole);
+    const overviewLoot = inventory();
+    if (overviewLoot) return overviewLoot;
+    for (const y of [0, 0.41]) for (const x of [0, 0.41]) {
+      await scan(project(whole, { x, y, width: 0.59, height: 0.59 }));
+    }
     await refinePreparation();
-    const ready = preparation(frame, anchors);
-    if (ready) return ready;
+    const found = inventory() ?? preparation(frame, anchors);
+    if (found || anchors.some(({ label }) => label === "matching")) return found;
+    if (anchors.some(({ label }) => label === "gear" || label === "squad" || label === "solo") && !anchors.some(({ label }) => label === "start")) {
+      await scan(project(whole, { x: 0, y: 0, width: 0.58, height: 0.58 }), false, 1);
+      await refinePreparation();
+      const ready = preparation(frame, anchors);
+      if (ready) return ready;
+    }
+    for (const box of preparationFocus(frame, anchors)) {
+      await scan(box, true);
+      await refinePreparation();
+      const ready = preparation(frame, anchors);
+      if (ready) return ready;
+    }
+    return null;
   }
-  await scan(whole);
-  const overviewLoot = inventory();
-  if (overviewLoot) return overviewLoot;
-  for (const y of [0, 0.41]) for (const x of [0, 0.41]) {
-    await scan(project(whole, { x, y, width: 0.59, height: 0.59 }));
+  const within = (box, area) => box.x + box.width / 2 >= area.x && box.x + box.width / 2 <= area.x + area.width && box.y + box.height / 2 >= area.y && box.y + box.height / 2 <= area.y + area.height;
+  const excluded = () => anchors.some((anchor) => anchor.label === "matching" || anchor.label === "otherMode" && searchAreas.some((area) => area.label === "solo" && within(anchor.box, area.box)));
+  const finish = (match) => {
+    if (visual) visual.elapsedMs = visualStarted ? Date.now() - visualStarted : 0;
+    return { match, ...visual && { visual } };
+  };
+  try {
+    const match = await original();
+    if (match || options.visualFallback === false) return { match };
+    visual = visualEvidence(excluded() ? "excluded-scene" : "no-candidates");
+    if (excluded()) return finish(null);
+    check();
+    visualStarted = Date.now();
+    const search = findVisualCalibrationCandidates(frame, aspectRatio, check);
+    visual.scanPixels = search.scanPixels;
+    visual.candidates = search.candidates.map((candidate) => visualCandidateMetadata(candidate, frame));
+    if (search.ambiguous) {
+      visual.reason = "ambiguous";
+      return finish(null);
+    }
+    if (!search.pair) return finish(null);
+    const [startControl, actionsControl] = search.pair;
+    const scoped = () => anchors.filter((anchor) => anchor.label === "start" ? within(anchor.box, startControl.textCrop) : ["solo", "gear", "deploy", "squad", "mode"].includes(anchor.label) && within(anchor.box, actionsControl.textCrop));
+    const conflict = () => {
+      const local = scoped();
+      for (const name of ["start", "solo", "gear", "squad", "deploy"]) {
+        const values = local.filter((anchor) => anchor.label === name);
+        if (values.some((a, index) => values.slice(index + 1).some((b) => Math.abs(a.box.x + a.box.width / 2 - b.box.x - b.box.width / 2) > Math.max(a.box.width, b.box.width) * 0.6 || Math.abs(a.box.y + a.box.height / 2 - b.box.y - b.box.height / 2) > Math.max(a.box.height, b.box.height)))) return true;
+      }
+      return local.some((anchor) => anchor.label === "solo") && local.some((anchor) => anchor.label === "squad" || anchor.label === "deploy");
+    };
+    const priorCandidates = /* @__PURE__ */ new Map();
+    for (const enlarge of [false, true]) for (const candidate of search.pair) {
+      check();
+      const local = scoped();
+      if (local.some((anchor) => anchor.label === "start" && preparationActions(local).some((action) => matchingBanner(frame, anchor.box, action)))) {
+        visual.reason = "excluded-scene";
+        return finish(null);
+      }
+      const present = candidate.kind === "start" ? local.some((anchor) => anchor.label === "start") : preparationActions(local).length > 0;
+      if (present) continue;
+      const found = await scan(candidate.textCrop, enlarge, 4, false, true);
+      for (const value of found) {
+        if (confirmedPreparationText(value) && priorCandidates.get(candidate.kind)?.some((prior) => sameCandidate(prior, value))) {
+          anchors.push({ label: value.label, box: value.box });
+        }
+      }
+      priorCandidates.set(candidate.kind, found);
+      if (excluded()) {
+        visual.reason = "excluded-scene";
+        return finish(null);
+      }
+      if (conflict()) {
+        visual.reason = "ambiguous";
+        return finish(null);
+      }
+      const ready = preparation(frame, scoped());
+      if (ready) {
+        visual.reason = null;
+        return finish(ready);
+      }
+    }
+    visual.reason = "text-unconfirmed";
+    return finish(null);
+  } catch (error) {
+    if (error !== deadlineExceeded && error !== visualBudgetExceeded) throw error;
+    visual ??= visualEvidence("budget-exhausted");
+    visual.reason = "budget-exhausted";
+    return finish(null);
   }
-  await refinePreparation();
-  const found = inventory() ?? preparation(frame, anchors);
-  if (found || anchors.some(({ label }) => label === "matching")) return found;
-  if (anchors.some(({ label }) => label === "gear" || label === "squad" || label === "solo") && !anchors.some(({ label }) => label === "start")) {
-    await scan(project(whole, { x: 0, y: 0, width: 0.58, height: 0.58 }), false, 1);
-    await refinePreparation();
-    const ready = preparation(frame, anchors);
-    if (ready) return ready;
-  }
-  for (const box of preparationFocus(frame, anchors)) {
-    await scan(box, true);
-    await refinePreparation();
-    const ready = preparation(frame, anchors);
-    if (ready) return ready;
-  }
-  return null;
 }
 
 // src/profile-identity.ts
@@ -4092,9 +4419,9 @@ function validIdentityNickname(value) {
 }
 function adjacentValue(label, other) {
   const a = label.box, b = other.box;
-  const overlap = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  const overlap2 = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
   const gap = b.x - (a.x + a.width);
-  return other !== label && overlap >= 0.65 * Math.min(a.height, b.height) && gap >= 0 && gap <= 4 * a.height;
+  return other !== label && overlap2 >= 0.65 * Math.min(a.height, b.height) && gap >= 0 && gap <= 4 * a.height;
 }
 function contains(area, box) {
   return box.x >= area.x && box.y >= area.y && box.x + box.width <= area.x + area.width && box.y + box.height <= area.y + area.height;
@@ -4336,9 +4663,9 @@ function nameText(line) {
     const left = line.words[i - 1], right = line.words[i];
     if (!new RegExp("\\p{Script=Han}$", "u").test(left.text) && !new RegExp("^\\p{Script=Han}", "u").test(right.text)) return { rejection: "invalid-text" };
     const gap = right.box.x - left.box.x - left.box.width;
-    const overlap = Math.min(left.box.y + left.box.height, right.box.y + right.box.height) - Math.max(left.box.y, right.box.y);
+    const overlap2 = Math.min(left.box.y + left.box.height, right.box.y + right.box.height) - Math.max(left.box.y, right.box.y);
     const height = Math.min(left.box.height, right.box.height);
-    if (gap < -0.1 * height || gap > 0.2 * height || overlap < 0.65 * height) return { rejection: "word-spacing" };
+    if (gap < -0.1 * height || gap > 0.2 * height || overlap2 < 0.65 * height) return { rejection: "word-spacing" };
   }
   const joined = tokens.join("");
   return validCardName(joined) ? { name: joined } : { rejection: "invalid-text" };
@@ -4393,11 +4720,11 @@ async function recognizeProfile(frame, aspectRatio, ocr2, deadline = Date.now() 
     trace?.({ stage: "finish", status: result.status, reason, ocrCalls, localOcrStarted: ocrCalls > 1, deadlineSkipped });
     return result;
   };
-  const performOcr = async (field, box, scale, raster) => {
+  const performOcr = async (field, box, scale, raster2) => {
     ocrCalls++;
-    trace?.({ stage: "ocr-start", field, box, scale, width: raster.width, height: raster.height });
+    trace?.({ stage: "ocr-start", field, box, scale, width: raster2.width, height: raster2.height });
     try {
-      const layout = await ocr2.recognizeLayout({ ...frame, ...raster });
+      const layout = await ocr2.recognizeLayout({ ...frame, ...raster2 });
       trace?.({ stage: "ocr-result", field, box, scale, lineCount: layout.lines.length, truncated: layout.truncated });
       return layout;
     } catch (error) {
@@ -4430,12 +4757,12 @@ async function recognizeProfile(frame, aspectRatio, ocr2, deadline = Date.now() 
       trace?.({ stage: "ocr-skip", field, box, scale, reason: "deadline" });
       return;
     }
-    const raster = scanRaster(frame, box, twice, 1);
-    if (twice && (raster.width !== 2 * box.width || raster.height !== 2 * box.height)) {
+    const raster2 = scanRaster(frame, box, twice, 1);
+    if (twice && (raster2.width !== 2 * box.width || raster2.height !== 2 * box.height)) {
       trace?.({ stage: "ocr-skip", field, box, scale, reason: "scale-unavailable" });
       return;
     }
-    const layout = await performOcr(field, box, scale, raster);
+    const layout = await performOcr(field, box, scale, raster2);
     tiles.set(key, layout);
     return layout;
   };
@@ -4535,17 +4862,24 @@ function hasMatchingBanner(region) {
   }
   return green >= 42;
 }
-async function analyzeCapture(request, region, capture) {
-  if (supportsPreparation(region) && hasMatchingBanner(region)) return { status: "scene-unrecognized", capture };
+async function analyzeCapture(request, region, capture, deadline) {
+  if (supportsPreparation(region) && hasMatchingBanner(region)) return { status: "scene-unrecognized", capture, visual: visualEvidence("excluded-scene") };
   try {
     const language = request.language || "zh-CN";
     const ocr2 = await createOcr(language);
     try {
       if (!ocr2.language) return { status: "ocr-unavailable", capture };
-      const match = await detectCalibrationAnchors(region, request.gameAspectRatio ?? DEFAULT_GAME_ASPECT_RATIO, ocr2);
+      const detection = await detectCalibrationEvidence(region, request.gameAspectRatio ?? DEFAULT_GAME_ASPECT_RATIO, ocr2, { deadline });
+      const { match, visual } = detection;
       if (match?.scene === "inventory") return { status: "inventory-ready", capture, loot: match.loot };
-      if (match?.scene === "preparation") return { status: "ready", capture, anchors: { start: match.start, actions: match.actions } };
-      return { status: "scene-unrecognized", capture };
+      if (match?.scene === "preparation") return {
+        status: "ready",
+        capture,
+        anchors: { start: match.start, actions: match.actions },
+        ...visual && { assisted: "visual", visual }
+      };
+      if (visual?.reason === "text-unconfirmed") return { status: "visual-candidate", capture, visual };
+      return { status: "scene-unrecognized", capture, ...visual && { visual } };
     } finally {
       await ocr2.close();
     }
@@ -4592,6 +4926,7 @@ async function readProfile(region, language, aspectRatio, deadline, progress) {
 }
 async function runCalibrationCapture(request, sink) {
   const identityDeadline = Date.now() + 2e4;
+  const calibrationDeadline = Date.now() + 6e4;
   let source2;
   const identity = request.kind === "identity-suggest";
   const progress = identity && sink ? (event) => {
@@ -4650,7 +4985,7 @@ async function runCalibrationCapture(request, sink) {
     }
     const { capture, region } = await source2.captureEvidence(request.displayId, FULL_DISPLAY);
     if (!sameCalibrationSource(probe, capture.frame) || !sameCalibrationSource(probe, region) || capture.frame.capturedAt !== region.capturedAt || capture.jpeg.byteLength > DELTA_MAX_JPEG_BYTES) return { status: "capture-unavailable" };
-    const result = region.width === width && region.height === height && region.bgra.byteLength === width * height * 4 ? await analyzeCapture(request, region, capture) : { status: "unsupported-layout", capture };
+    const result = region.width === width && region.height === height && region.bgra.byteLength === width * height * 4 ? await analyzeCapture(request, region, capture, calibrationDeadline) : { status: "unsupported-layout", capture };
     const current = await source2.captureRoi(request.displayId, CALIBRATION_SOURCE_PROBE);
     if (!sameCalibrationSource(current, capture.frame)) return { status: "capture-unavailable" };
     return result;

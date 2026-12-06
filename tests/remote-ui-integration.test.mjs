@@ -12,8 +12,8 @@ import { createWebUi } from 'cortico/web/client/ui/index.ts';
 import { WorldAssembly } from 'cortico/world.ts';
 import { deltaDefinition, DELTA_DEFAULTS } from '../src/index.ts';
 import { calibrationText } from '../src/console/strings-calibration.ts';
+import { PREPARATION_EXAMPLE_CREDIT, PREPARATION_EXAMPLE_URL } from '../src/console/calibration-guide.ts';
 import { calibrationGuideText } from '../src/console/strings-calibration-guide.ts';
-import { PREPARATION_EXAMPLE_URL, PREPARATION_EXAMPLE_CREDIT } from '../src/console/calibration-guide.ts';
 
 const bundle = await build({ entryPoints: [fileURLToPath(new URL('../src/console/observer.ts', import.meta.url))],
   bundle: true, format: 'iife', globalName: 'observerPanel', platform: 'browser', write: false, loader: { '.css': 'empty' } });
@@ -66,18 +66,18 @@ async function panel(t, language = 'zh', calibrationStatus = 'ready') {
 }
 
 for (const language of LANGUAGES) {
-  test('calibration guide renders the published lobby example and labeled regions in ' + language, async t => {
+  test('calibration guide shows the published lobby image and labeled regions in ' + language, async t => {
     const p = await panel(t, language), T = calibrationGuideText(language);
     const guide = p.el('.delta-calibration-guide'); guide.open = true;
     assert.equal(guide.querySelector('summary').textContent, T.summary);
-    const images = [...guide.querySelectorAll('img')];
-    assert.equal(images.length, 2);
-    for (const image of images) {
-      assert.equal(image.src, PREPARATION_EXAMPLE_URL);
+    assert.equal(guide.querySelectorAll('img').length, 2);
+    for (const image of guide.querySelectorAll('img')) {
+      assert.equal(image.getAttribute('src'), PREPARATION_EXAMPLE_URL);
       assert.equal(image.alt, T.alt);
     }
+    assert.equal(guide.querySelector('.delta-calibration-credit').getAttribute('href'), PREPARATION_EXAMPLE_CREDIT);
     assert.equal(guide.querySelectorAll('.delta-quick-region').length, 4);
-    assert.equal(guide.querySelector('.delta-calibration-credit').href, PREPARATION_EXAMPLE_CREDIT);
+    assert.equal(guide.querySelector('[role="img"]'), null);
     assert.equal(p.el('[data-observer-play]').getAttribute('aria-label').length > 0, true);
     assert.equal(p.el('[data-quick-setup]').hidden, false);
     assert.equal(p.view.querySelector('[data-identity-action="suggest"]'), null);

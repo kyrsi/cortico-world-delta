@@ -76,6 +76,10 @@ async function panel(t, { detection = {}, loot = {}, permitted = true, language 
     invoke: (method, args) => {
       requests.push(method);
       return rpc.invoke('observer', method, args);
+    }, invokeSavedCalibrationBinary: async (channel, id) => {
+      requests.push('calibrationSavedImage');
+      const result = await rpc.invoke('observer', 'calibrationSavedImage', [channel, id]);
+      return new Blob([Buffer.from(result.$binary.base64, 'base64')], { type: 'image/jpeg' });
     }, invokePreviewBinary: async frameId => {
       const result = await rpc.invoke('observer', 'detectionPreviewImage', [frameId]);
       return new Blob([Buffer.from(result.$binary.base64, 'base64')], { type: 'image/jpeg' });
@@ -114,6 +118,7 @@ async function panel(t, { detection = {}, loot = {}, permitted = true, language 
   }
   const readCfg = async () => JSON.parse(await readFile(path, 'utf8')).worlds.delta;
   return { document, el, channel, click, edit, requests, calibrationCalls, readCfg, configGroups: rpc.config,
+    invoke: (method, args = []) => rpc.invoke('observer', method, args),
     refresh: async () => { await poll(); await settle(); },
     permit: async value => { permitted = value; await poll(); await settle(); } };
 }
@@ -238,6 +243,67 @@ async function waitUntil(check, diagnostic = () => 'Expected UI state did not ap
   assert.ok(check(), diagnostic());
 }
 
+const savedChannel = key => `[data-saved-calibration-channel="${key}"]`;
+const savedStatus = key => `${savedChannel(key)} [data-saved-calibration-status]`;
+const savedAction = key => `[data-saved-calibration-action="${key}"]`;
+
+test('saved calibration distinguishes missing, partial, unverified and mismatched game ratios', async t => {
+  const missing = await panel(t, { detection: { language: 'zh-CN' }, loot: { language: 'zh-CN' } });
+  await missing.click('[data-open-setup]');
+  assert.equal(missing.el('[data-saved-calibration-summary]').dataset.savedCalibrationSummary, 'missing');
+  assert.equal(missing.el(savedStatus('combat')).dataset.savedCalibrationStatus, 'missing');
+  const partial = await panel(t, { detection: { language: 'zh-CN', calibration: combatArea }, loot: { language: 'zh-CN' } });
+  await partial.click('[data-open-setup]');
+  assert.equal(partial.el('[data-saved-calibration-summary]').dataset.savedCalibrationSummary, 'partial');
+  assert.equal(partial.el(savedStatus('combat')).dataset.savedCalibrationStatus, 'pending');
+  assert.equal(partial.el('[data-saved-calibration-image="combat"]').hidden, true);
+  const changed = await panel(t, { detection: { language: 'zh-CN', calibration: { ...combatArea, gameAspectRatio: '16:9' } }, loot: { enabled: false } });
+  await changed.click('[data-open-setup]');
+  assert.equal(changed.el(savedStatus('combat')).dataset.savedCalibrationStatus, 'invalid');
+  assert.equal(changed.el('[data-saved-calibration-summary]').dataset.savedCalibrationSummary, 'invalid');
+});
+
+test('closing a successful attempt retains its independently readable saved calibration image', async t => {
+  const p = await panel(t, { detection: { language: 'zh-CN' }, loot: { language: 'zh-CN' } });
+  await p.click('[data-open-setup]');
+  await p.click('[data-calibration-action="suggest"]');
+  await waitUntil(() => p.el('[data-calibration-status]').dataset.calibrationStatus === 'saved');
+  await p.click('[data-calibration-action="cancel"]');
+  assert.equal(p.el('.delta-quick-preview').hidden, true);
+  assert.equal(p.el(savedStatus('combat')).dataset.savedCalibrationStatus, 'compatible');
+  const before = await p.readCfg();
+  await p.click('[data-saved-calibration-image="combat"] > summary');
+  await waitUntil(() => p.el('[data-saved-calibration-image="combat"] img').src.startsWith('blob:'));
+  assert.ok(p.el('[data-saved-calibration-image="combat"] img').dataset.savedCalibrationImageId);
+  assert.deepEqual(await p.readCfg(), before);
+  const imageCalls = p.requests.filter(method => method === 'calibrationSavedImage').length;
+  await p.refresh(); await p.refresh();
+  assert.equal(p.requests.filter(method => method === 'calibrationSavedImage').length, imageCalls,
+    'polling unchanged calibration does not reload its screenshot');
+});
+
+test('reset confirmation clears saved areas and the attempt preview while preserving other settings', async t => {
+  const p = await panel(t, { detection: { language: 'zh-CN', nickname: 'FixturePlayer' }, loot: { language: 'zh-CN' } });
+  await p.click('[data-open-setup]');
+  await p.click('[data-calibration-action="suggest"]');
+  await waitUntil(() => p.el('[data-calibration-status]').dataset.calibrationStatus === 'saved');
+  const before = await p.readCfg();
+  await p.click(savedAction('reset'));
+  assert.equal(p.requests.includes('calibrationReset'), false);
+  await p.click(savedAction('cancel-reset'));
+  assert.deepEqual(await p.readCfg(), before);
+  await p.click(savedAction('reset'));
+  await p.click(savedAction('confirm-reset'));
+  await waitUntil(() => p.el('[data-saved-calibration-summary]').dataset.savedCalibrationSummary === 'missing');
+  const expected = structuredClone(before);
+  expected.detection.calibration = null;
+  expected.loot.calibration = null;
+  assert.deepEqual(await p.readCfg(), expected);
+  assert.equal(p.el('.delta-quick-preview').hidden, true);
+  assert.equal(p.el('[data-saved-calibration-image="combat"]').hidden, true);
+  assert.equal(p.el('[data-saved-calibration-image="loot"]').hidden, true);
+});
+
 test('a prepared host starts directly and the same control pauses it', async t => {
   const p = await panel(t, { detection: { language: 'zh-CN', nickname: 'FixturePlayer', calibration: combatArea }, loot: { enabled: false } });
   assert.equal(p.el(play).dataset.mode, 'start');
@@ -297,7 +363,7 @@ test('revoking the host screen permission disables the one-shot calibration unti
   assert.deepEqual(p.calibrationCalls, []);
 });
 
-test('standalone setup grants one-shot calibration and closing setup revokes the grant', async t => {
+test('standalone setup grants screen access without observing and retains it when setup closes', async t => {
   const p = await panel(t, { standalone: true, detection: { language: 'zh-CN' }, loot: { enabled: false } });
   const grant = '[data-source-grant]', capture = '[data-calibration-action="suggest"]';
   await p.click(play);
@@ -306,36 +372,57 @@ test('standalone setup grants one-shot calibration and closing setup revokes the
   await p.edit('.delta-screen-permission select', display.id);
   await p.click(grant);
   assert.equal(p.el(capture).disabled, false);
-  assert.ok(p.requests.includes('prepareCalibration'));
+  let state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, true);
+  assert.equal(state.configuredDisplayId, display.id);
+  assert.equal(state.intent, 'stopped'); assert.equal(state.worker.pid, null);
+  assert.equal(state.worker.captures, 0);
   await p.click(action('close'));
-  assert.ok(p.requests.includes('cancelCalibration'));
-  assert.ok(!p.requests.includes('startStandalone'));
+  state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, true);
+  assert.equal(state.calibrationDisplayId, null);
   await p.click(play);
+  assert.equal(p.el(capture).disabled, false);
+  await p.click(`button[aria-label="${observerText('zh').stop}"]`);
+  state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, false);
   assert.equal(p.el(capture).disabled, true);
+  assert.ok(!p.requests.includes('startStandalone') && !p.requests.includes('start'));
   assert.deepEqual(p.calibrationCalls, []);
 });
 
-test('standalone play with complete settings confirms the selected display before starting', async t => {
+test('standalone play with complete settings grants the selected display before a separate start', async t => {
   const p = await panel(t, { standalone: true, detection: { enabled: false }, loot: { language: 'zh-CN', calibration: lootAreas } });
   await p.click(play);
   assert.equal(p.el(wizard).hidden, true);
   assert.equal(p.el('[data-source-grant]').closest('[hidden]'), null);
   const pauseNote = p.el('[data-capture-pause]');
-  assert.equal(pauseNote.closest('[hidden]'), null);
-  assert.equal(pauseNote.textContent, captureText('zh').pauseCapture);
+  assert.notEqual(pauseNote.closest('[hidden]'), null);
   assert.equal(p.el(overall).dataset.observerOverall, 'permission');
   assert.equal(p.el(play).dataset.mode, 'setup');
   assert.equal(p.requests.includes('startStandalone'), false);
   await p.edit('.delta-screen-permission select', display.id);
   await p.click('[data-source-grant]');
+  let state = await p.invoke('state');
+  assert.equal(state.intent, 'stopped'); assert.equal(state.worker.pid, null); assert.equal(state.worker.captures, 0);
+  assert.equal(state.standaloneGranted, true); assert.equal(state.configuredDisplayId, display.id);
+  assert.equal(p.el(play).dataset.mode, 'start');
+  assert.equal(p.requests.includes('start'), false);
+  await p.click(play);
   await waitUntil(() => p.el(play).dataset.mode === 'pause');
+  state = await p.invoke('state');
+  assert.equal(state.intent, 'running');
   assert.equal(p.el('[data-capture-pause]').closest('[hidden]'), null);
   assert.equal(p.el('[data-capture-pause]').textContent, captureText('zh').pauseCapture);
-  assert.deepEqual(p.requests.filter(op => op === 'startStandalone'), ['startStandalone']);
-  assert.equal(p.requests.includes('prepareCalibration'), false);
+  assert.equal(p.requests.includes('startStandalone') || p.requests.includes('prepareCalibration'), false);
   await p.click(play);
-  await waitUntil(() => p.el(play).dataset.mode === 'start');
+  await waitUntil(() => p.el(play).dataset.mode === 'setup');
   assert.equal(p.el(overall).dataset.observerOverall, 'paused');
+  state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, false);
+  assert.equal(state.worker.pid, null);
+  assert.equal(p.el('[data-source-grant]').closest('[hidden]'), null);
+  assert.equal(p.el('[data-source-grant]').disabled, false);
 });
 test('the status arrow opens quick setup at the first missing field', async t => {
   const p = await panel(t, { detection: { nickname: 'FixturePlayer', calibration: combatArea }, loot: { enabled: false } });
@@ -346,15 +433,17 @@ test('the status arrow opens quick setup at the first missing field', async t =>
   assert.equal(p.requests.includes('start'), false);
 });
 
-test('the standalone status arrow opens the display choice without starting', async t => {
+test('the standalone status arrow focuses the visible display choice without authorizing or starting', async t => {
   const p = await panel(t, { standalone: true, detection: { enabled: false }, loot: { language: 'zh-CN', calibration: lootAreas } });
   assert.equal(p.el(overall).dataset.observerOverall, 'permission');
   assert.equal(p.el(play).dataset.mode, 'setup');
-  assert.notEqual(p.el('[data-source-grant]').closest('[hidden]'), null);
+  assert.equal(p.el('[data-source-grant]').closest('[hidden]'), null);
   await p.click(statusJump);
   assert.equal(p.el(wizard).hidden, true);
   assert.equal(p.el('[data-source-grant]').closest('[hidden]'), null);
-  assert.equal(p.requests.includes('startStandalone'), false);
+  assert.equal(p.document.activeElement.closest('.delta-screen-permission'), p.el('.delta-screen-permission'));
+  const state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, false); assert.equal(state.intent, 'stopped'); assert.equal(state.worker.pid, null);
 });
 
 test('the status arrow stays hidden when the host withholds viewing permission', async t => {
@@ -373,6 +462,10 @@ test('changing resolution on the same standalone display returns to area calibra
   await p.click(play);
   await p.edit('.delta-screen-permission select', display.id);
   await p.click('[data-source-grant]');
+  const state = await p.invoke('state');
+  assert.equal(state.standaloneGranted, true); assert.equal(state.intent, 'stopped'); assert.equal(state.worker.pid, null);
+  assert.equal(p.el(play).dataset.mode, 'setup');
+  await p.click(play);
   assert.equal(p.el(wizard).hidden, false);
   assert.equal(p.el(jump('lootRegions')).closest('[hidden]'), null);
   assert.equal(p.requests.includes('startStandalone'), false);

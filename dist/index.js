@@ -2137,8 +2137,8 @@ var require_decoder = __commonJS({
       decoder.opts = opts;
       JpegImage.resetMaxMemoryUsage(opts.maxMemoryUsageInMB * 1024 * 1024);
       decoder.parse(arr);
-      var channels = opts.formatAsRGBA ? 4 : 3;
-      var bytesNeeded = decoder.width * decoder.height * channels;
+      var channels2 = opts.formatAsRGBA ? 4 : 3;
+      var bytesNeeded = decoder.width * decoder.height * channels2;
       try {
         JpegImage.requestMemoryAllocation(bytesNeeded);
         var image = {
@@ -2999,9 +2999,9 @@ function deltaConfigGroups(language2 = "zh", hostControls = true, hotkeyAvailabl
 }
 
 // src/world.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
-import { join as join6 } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { randomUUID as randomUUID5 } from "node:crypto";
+import { join as join7 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 
 // src/rect.ts
 function unionRect(a, b) {
@@ -3334,6 +3334,7 @@ var PREPARATION_REFERENCE_REGIONS = {
 // src/calibration.ts
 var WIDTH = 2560;
 var HEIGHT = 1440;
+var MAX_VIEWPORT_EDGE_DRIFT = 0.02;
 var normalized2 = (x, y, width, height) => ({
   x: x / WIDTH,
   y: y / HEIGHT,
@@ -3353,29 +3354,49 @@ function sameCalibrationSource(a, b) {
   return a.topologyRevision === b.topologyRevision && sameDeltaDisplay(a.display, b.display);
 }
 var center = (roi) => ({ x: roi.x + roi.width / 2, y: roi.y + roi.height / 2 });
-var containsCenter = (bounds, box) => {
-  const { x, y } = center(box);
-  return x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height;
-};
-function projectedRegions(anchors) {
-  const start = center(anchors.start), end = center(anchors.actions);
-  const scaleX = (end.x - start.x) / ((2195 - 256) / WIDTH);
-  const scaleY = (end.y - start.y) / ((1288 - 74) / HEIGHT);
-  const widthRatio = anchors.start.width / (85 / WIDTH * scaleX);
-  const heightRatio = anchors.start.height / (24 / HEIGHT * scaleY);
-  if (widthRatio < 0.4 || widthRatio > 2.5 || heightRatio < 0.4 || heightRatio > 2.5) return null;
-  const offsetX = start.x - 256 / WIDTH * scaleX, offsetY = start.y - 74 / HEIGHT * scaleY;
+var contains = (bounds, { x, y }) => x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height;
+var containsCenter = (bounds, box) => contains(bounds, center(box));
+function projectAxis(position, length, offset, scale) {
+  const start = offset + position * scale, size = length * scale;
+  const visibleStart = Math.max(0, start), visibleSize = Math.min(1, start + size) - visibleStart;
+  return size > 0 && visibleSize >= size * 0.95 ? { position: visibleStart, length: visibleSize } : null;
+}
+function projectRegions(viewport) {
   function project2(roi2) {
-    const left = offsetX + roi2.x * scaleX, top = offsetY + roi2.y * scaleY;
-    const width = roi2.width * scaleX, height = roi2.height * scaleY;
-    const x = Math.max(0, left), y = Math.max(0, top);
-    const visibleWidth = Math.min(1, left + width) - x, visibleHeight = Math.min(1, top + height) - y;
-    if (!(width > 0 && height > 0 && visibleWidth >= width * 0.95 && visibleHeight >= height * 0.95)) return null;
-    return { x, y, width: visibleWidth, height: visibleHeight };
+    const x = projectAxis(roi2.x, roi2.width, viewport.x, viewport.width);
+    const y = projectAxis(roi2.y, roi2.height, viewport.y, viewport.height);
+    return x && y ? { x: x.position, y: y.position, width: x.length, height: y.length } : null;
   }
   const roi = project2(PREPARATION_REFERENCE_REGIONS.combat.roi), personalFeedbackRoi = project2(PREPARATION_REFERENCE_REGIONS.combat.personalFeedbackRoi);
   const itemsRoi = project2(PREPARATION_REFERENCE_REGIONS.loot.itemsRoi), contextRoi = project2(PREPARATION_REFERENCE_REGIONS.loot.contextRoi);
   return roi && personalFeedbackRoi && itemsRoi && contextRoi ? { combat: { roi, personalFeedbackRoi }, loot: { itemsRoi, contextRoi } } : null;
+}
+function projectedRegions(anchors) {
+  const start = center(anchors.start), end = center(anchors.actions);
+  const scaleX = (end.x - start.x) / ((2195 - 256) / WIDTH);
+  const scaleY = (end.y - start.y) / ((1288 - 74) / HEIGHT);
+  function fitsInk(width, height) {
+    const widthRatio = anchors.start.width / (85 / WIDTH * width);
+    const heightRatio = anchors.start.height / (24 / HEIGHT * height);
+    return widthRatio >= 0.4 && widthRatio <= 2.5 && heightRatio >= 0.4 && heightRatio <= 2.5;
+  }
+  if (!fitsInk(scaleX, scaleY)) return null;
+  const offsetX = start.x - 256 / WIDTH * scaleX, offsetY = start.y - 74 / HEIGHT * scaleY;
+  const viewport = { x: offsetX, y: offsetY, width: scaleX, height: scaleY };
+  const original = projectRegions(viewport);
+  if (original) return original;
+  const rois = [PREPARATION_REFERENCE_REGIONS.combat.roi, PREPARATION_REFERENCE_REGIONS.combat.personalFeedbackRoi, PREPARATION_REFERENCE_REGIONS.loot.itemsRoi, PREPARATION_REFERENCE_REGIONS.loot.contextRoi];
+  for (const [position, length] of [["x", "width"], ["y", "height"]]) {
+    if (rois.every((roi) => projectAxis(roi[position], roi[length], viewport[position], viewport[length]))) continue;
+    const left = viewport[position], right = left + viewport[length];
+    const fittedLeft = Math.max(0, left), fittedRight = Math.min(1, right);
+    if (Math.max(fittedLeft - left, right - fittedRight) > MAX_VIEWPORT_EDGE_DRIFT || fittedRight <= fittedLeft) return null;
+    viewport[position] = fittedLeft;
+    viewport[length] = fittedRight - fittedLeft;
+  }
+  const referencePoint = (x, y) => ({ x: viewport.x + x / WIDTH * viewport.width, y: viewport.y + y / HEIGHT * viewport.height });
+  if (!fitsInk(viewport.width, viewport.height) || !contains(anchors.start, referencePoint(256, 74)) || !contains(anchors.actions, referencePoint(2195, 1288))) return null;
+  return projectRegions(viewport);
 }
 function calibrationRegions(source2, aspectRatio, combat, loot, anchors) {
   let savedCombat = null;
@@ -3389,6 +3410,12 @@ function calibrationRegions(source2, aspectRatio, combat, loot, anchors) {
   const fallback = native ? "preset" : "estimated";
   return { combat: combatRegion, loot: lootRegion, sources: { combat: savedCombat ? "saved" : fallback, loot: savedLoot ? "saved" : fallback } };
 }
+
+// src/calibration-records.ts
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { join as join2, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 // src/jpeg-size.ts
 function jpegSize(bytes) {
@@ -3415,8 +3442,88 @@ function jpegSize(bytes) {
   return null;
 }
 
+// src/calibration-records.ts
+var channels = ["combat", "loot"];
+var maxRecordBytes = Math.ceil(DELTA_MAX_JPEG_BYTES / 3) * 4 + 65536;
+var CalibrationRecords = class {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+    for (const channel of channels) {
+      try {
+        const path = join2(this.directory(false), `${channel}.json`), stat = lstatSync(path);
+        if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxRecordBytes) continue;
+        const record = JSON.parse(readFileSync(path, "utf8"));
+        if (this.valid(channel, record)) this.records.set(channel, record);
+      } catch {
+      }
+    }
+  }
+  dataDir;
+  records = /* @__PURE__ */ new Map();
+  directory(create) {
+    if (!this.dataDir) throw new Error("World data directory unavailable");
+    let directory = resolve(this.dataDir);
+    for (const component of ["worlds", "delta", "calibration-records"]) {
+      directory = join2(directory, component);
+      if (create && !lstatSync(directory, { throwIfNoEntry: false })) mkdirSync(directory, { mode: 448 });
+      if (!lstatSync(directory).isDirectory()) throw new Error("Calibration record directory unavailable");
+    }
+    return directory;
+  }
+  valid(channel, record) {
+    if (record?.version !== 1 || typeof record.id !== "string" || !/^[\da-f-]{36}$/i.test(record.id) || typeof record.savedAt !== "string" || !Number.isFinite(Date.parse(record.savedAt)) || typeof record.jpeg !== "string" || record.jpeg.length > Math.ceil(DELTA_MAX_JPEG_BYTES / 3) * 4) return false;
+    const frame = record.frame, bytes = Buffer.from(record.jpeg, "base64"), size = jpegSize(bytes);
+    if (!bytes.length || bytes.length > DELTA_MAX_JPEG_BYTES || !size || !frame || frame.mime !== "image/jpeg" || typeof frame.frameId !== "string" || !Number.isFinite(Date.parse(frame.capturedAt)) || size.width !== frame.width || size.height !== frame.height || !frame.transform || ![frame.transform.originX, frame.transform.originY, frame.transform.scaleX, frame.transform.scaleY].every(Number.isFinite) || frame.transform.scaleX <= 0 || frame.transform.scaleY <= 0 || !sameCalibrationSource(frame, record.calibration)) return false;
+    return channel === "combat" ? "roi" in record.calibration && calibrationFitsBudget(record.calibration) : "itemsRoi" in record.calibration && lootCalibrationFitsBudget(record.calibration);
+  }
+  matching(channel, calibration) {
+    const record = this.records.get(channel);
+    return record && calibration && isDeepStrictEqual(record.calibration, calibration) ? record : null;
+  }
+  save(channel, calibration, capture) {
+    let temporary;
+    try {
+      const record = {
+        version: 1,
+        id: randomUUID(),
+        savedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        frame: structuredClone(capture.frame),
+        calibration: structuredClone(calibration),
+        jpeg: Buffer.from(capture.jpeg).toString("base64")
+      };
+      if (!this.valid(channel, record)) throw new Error("Invalid calibration image");
+      const directory = this.directory(true), path = join2(directory, `${channel}.json`), stat = lstatSync(path, { throwIfNoEntry: false });
+      if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error("Calibration record unavailable");
+      const content = JSON.stringify(record);
+      if (Buffer.byteLength(content) > maxRecordBytes) throw new Error("Calibration record too large");
+      temporary = join2(directory, `${channel}-${record.id}.tmp`);
+      writeFileSync(temporary, content, { flag: "wx", mode: 384 });
+      renameSync(temporary, path);
+      temporary = void 0;
+      this.records.set(channel, record);
+    } catch {
+      this.clear(channel);
+    } finally {
+      if (temporary) {
+        try {
+          unlinkSync(temporary);
+        } catch {
+        }
+      }
+    }
+  }
+  clear(channel) {
+    this.records.delete(channel);
+    try {
+      const path = join2(this.directory(false), `${channel}.json`), stat = lstatSync(path, { throwIfNoEntry: false });
+      if (stat?.isFile() && stat.nlink === 1) unlinkSync(path);
+    } catch {
+    }
+  }
+};
+
 // src/event-queue.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 
 // src/loot-tools.ts
 var import_jpeg_js3 = __toESM(require_jpeg_js(), 1);
@@ -3804,7 +3911,7 @@ var EventQueue = class {
   }
   scheduleWake() {
     if (!this.host.hasHost() || this.wake || !this.host.idle() || !this.pending.length || this.host.phase() !== "running" || this.host.blocked()) return;
-    const wake = { generation: this.host.generation(), token: randomUUID() };
+    const wake = { generation: this.host.generation(), token: randomUUID2() };
     this.wake = wake;
     const meta = { deltaEventIds: [] };
     this.host.pushDeferred(meta, () => {
@@ -3886,9 +3993,9 @@ var EventQueue = class {
 };
 
 // src/knowledge-store.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join as join2 } from "node:path";
+import { randomUUID as randomUUID3 } from "node:crypto";
+import { existsSync, mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync as renameSync2, statSync, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname, join as join3 } from "node:path";
 var KnowledgeStore = class {
   builtin;
   file;
@@ -3897,9 +4004,9 @@ var KnowledgeStore = class {
   loadedAt = (/* @__PURE__ */ new Date()).toISOString();
   lastError = null;
   constructor(dataDir) {
-    this.builtin = parseKnowledge(readFileSync(new URL("../knowledge/delta-operations.md", import.meta.url), "utf8"), "delta-operations.md");
+    this.builtin = parseKnowledge(readFileSync2(new URL("../knowledge/delta-operations.md", import.meta.url), "utf8"), "delta-operations.md");
     this.document = this.builtin;
-    this.file = dataDir ? join2(dataDir, "worlds", "delta", "knowledge.json") : null;
+    this.file = dataDir ? join3(dataDir, "worlds", "delta", "knowledge.json") : null;
     try {
       this.reload();
     } catch {
@@ -3933,14 +4040,14 @@ var KnowledgeStore = class {
   import(name, content) {
     const document2 = parseKnowledge(content, name);
     if (!this.file) throw new Error("knowledge-unavailable");
-    const temporary = `${this.file}.${randomUUID2()}.tmp`;
+    const temporary = `${this.file}.${randomUUID3()}.tmp`;
     try {
-      mkdirSync(dirname(this.file), { recursive: true });
-      writeFileSync(temporary, JSON.stringify({ schema: 1, name: document2.name, content: document2.content }), { encoding: "utf8", flag: "wx" });
-      renameSync(temporary, this.file);
+      mkdirSync2(dirname(this.file), { recursive: true });
+      writeFileSync2(temporary, JSON.stringify({ schema: 1, name: document2.name, content: document2.content }), { encoding: "utf8", flag: "wx" });
+      renameSync2(temporary, this.file);
     } catch {
       try {
-        unlinkSync(temporary);
+        unlinkSync2(temporary);
       } catch {
       }
       throw new Error("knowledge-write-failed");
@@ -3954,7 +4061,7 @@ var KnowledgeStore = class {
     }
     try {
       if (statSync(this.file).size > DELTA_KNOWLEDGE_MAX_CHARACTERS * 6 + 1024) throw new KnowledgeError("knowledge-too-large");
-      const value = JSON.parse(readFileSync(this.file, "utf8"));
+      const value = JSON.parse(readFileSync2(this.file, "utf8"));
       if (!value || value.schema !== 1 || typeof value.name !== "string" || typeof value.content !== "string") throw new KnowledgeError("knowledge-invalid");
       this.activate(parseKnowledge(value.content, value.name), "imported");
     } catch (error) {
@@ -3965,7 +4072,7 @@ var KnowledgeStore = class {
   restore() {
     if (!this.file) throw new Error("knowledge-unavailable");
     try {
-      if (existsSync(this.file)) unlinkSync(this.file);
+      if (existsSync(this.file)) unlinkSync2(this.file);
     } catch {
       throw new Error("knowledge-write-failed");
     }
@@ -3974,13 +4081,13 @@ var KnowledgeStore = class {
 };
 
 // src/identity-debug.ts
-import { closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync, readdirSync as readdirSync2, renameSync as renameSync2, unlinkSync as unlinkSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import { join as join4, resolve } from "node:path";
+import { closeSync, lstatSync as lstatSync3, mkdirSync as mkdirSync3, openSync, readdirSync as readdirSync2, renameSync as renameSync3, unlinkSync as unlinkSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join5, resolve as resolve2 } from "node:path";
 
 // package.json
 var package_default = {
   name: "cortico-world-delta",
-  version: "1.4.2",
+  version: "1.6.0",
   description: "\u8BA9 Coo \u53EF\u4EE5\u6309\u56FA\u5B9A\u9891\u7387\u89C2\u5BDF\u4E09\u89D2\u6D32\u7684\u51FB\u6740\u548C\u4FDD\u9669\u7BB1\u3002",
   license: "AGPL-3.0-or-later",
   repository: {
@@ -4054,13 +4161,13 @@ var package_default = {
 };
 
 // src/retain-files.ts
-import { lstatSync, readdirSync, unlinkSync as unlinkSync2 } from "node:fs";
-import { join as join3 } from "node:path";
+import { lstatSync as lstatSync2, readdirSync, unlinkSync as unlinkSync3 } from "node:fs";
+import { join as join4 } from "node:path";
 function retainNewestFiles(directory, pattern, keepName, maxFiles) {
   const ranked = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (!entry.isFile() || !pattern.test(entry.name)) continue;
-    const stat = lstatSync(join3(directory, entry.name), { throwIfNoEntry: false });
+    const stat = lstatSync2(join4(directory, entry.name), { throwIfNoEntry: false });
     if (!stat || !stat.isFile() || stat.nlink !== 1) continue;
     ranked.push({ name: entry.name, mtimeMs: stat.mtimeMs });
   }
@@ -4071,10 +4178,10 @@ function retainNewestFiles(directory, pattern, keepName, maxFiles) {
     if (item.name === keepName) continue;
     extras--;
     try {
-      const path = join3(directory, item.name);
-      const stat = lstatSync(path);
+      const path = join4(directory, item.name);
+      const stat = lstatSync2(path);
       if (!stat.isFile() || stat.nlink !== 1) continue;
-      unlinkSync2(path);
+      unlinkSync3(path);
     } catch {
     }
   }
@@ -4106,20 +4213,20 @@ var IdentityDebugStore = class {
   }
   directory(create) {
     if (!this.dataDir) throw new Error("World data directory unavailable");
-    let dir = resolve(this.dataDir);
+    let dir = resolve2(this.dataDir);
     for (const component of ["worlds", "delta", "identity-debug"]) {
-      dir = join4(dir, component);
-      if (create && !lstatSync2(dir, { throwIfNoEntry: false })) mkdirSync2(dir, { mode: 448 });
-      if (!lstatSync2(dir).isDirectory()) throw new Error("Identity debug directory unavailable");
+      dir = join5(dir, component);
+      if (create && !lstatSync3(dir, { throwIfNoEntry: false })) mkdirSync3(dir, { mode: 448 });
+      if (!lstatSync3(dir).isDirectory()) throw new Error("Identity debug directory unavailable");
     }
     return dir;
   }
   regularLog(dir) {
-    return !!this.regularStat(join4(dir, logName));
+    return !!this.regularStat(join5(dir, logName));
   }
   /** `null` when the path is absent, `false` when it is not a regular file with one link. */
   regularStat(path) {
-    const stat = lstatSync2(path, { throwIfNoEntry: false });
+    const stat = lstatSync3(path, { throwIfNoEntry: false });
     if (!stat) return null;
     return stat.isFile() && stat.nlink === 1 ? stat : false;
   }
@@ -4129,26 +4236,26 @@ var IdentityDebugStore = class {
   logPath() {
     const dir = this.directory(false);
     if (!this.regularLog(dir)) throw new Error("Identity log unavailable");
-    return join4(dir, logName);
+    return join5(dir, logName);
   }
   record(attemptId, event) {
     try {
-      const dir = this.directory(true), path = join4(dir, logName);
+      const dir = this.directory(true), path = join5(dir, logName);
       const timestamp = (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "Z");
       const line = JSON.stringify({ ...event, version: package_default.version, timestamp, attemptId }) + "\n";
       let stat = this.regularStat(path);
       if (stat === false) return;
       if (stat && stat.size + Buffer.byteLength(line) > this.maxLogBytes) {
-        const archived = join4(dir, previousLogName);
+        const archived = join5(dir, previousLogName);
         const previous = this.regularStat(archived);
         if (previous === false) return;
-        if (previous) unlinkSync3(archived);
+        if (previous) unlinkSync4(archived);
         stat = this.regularStat(path);
         if (!stat) return;
-        renameSync2(path, archived);
+        renameSync3(path, archived);
         stat = null;
       }
-      writeFileSync2(path, line, { flag: stat ? "a" : "wx", mode: 384 });
+      writeFileSync3(path, line, { flag: stat ? "a" : "wx", mode: 384 });
       this.hasLog = true;
     } catch {
     }
@@ -4158,16 +4265,16 @@ var IdentityDebugStore = class {
     if (!frameName.test(name)) return null;
     try {
       const dir = this.directory(true);
-      const path = join4(dir, name);
+      const path = join5(dir, name);
       const fd = openSync(path, "wx", 384);
       try {
         try {
-          writeFileSync2(fd, png);
+          writeFileSync3(fd, png);
         } finally {
           closeSync(fd);
         }
       } catch (error) {
-        unlinkSync3(path);
+        unlinkSync4(path);
         throw error;
       }
       this.pruneFrames(dir, name);
@@ -4190,7 +4297,7 @@ var IdentityDebugStore = class {
       let remaining = false;
       for (const entry of this.frames(dir)) {
         try {
-          unlinkSync3(join4(dir, entry.name));
+          unlinkSync4(join5(dir, entry.name));
         } catch {
           remaining = true;
         }
@@ -4327,12 +4434,10 @@ var table = {
     host.restoreKnowledge();
   }) },
   state: { validate: none, handle: (host) => host.state() },
-  start: { validate: none, handle(host) {
-    if (!host.hasBinding()) throw new Error(host.errors.unavailable);
-    return host.setIntent("running");
-  } },
+  start: { validate: none, handle: (host) => host.setIntent("running") },
   listStandaloneDisplays: { validate: none, handle: (host) => host.listStandaloneDisplays() },
-  prepareCalibration: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, true) },
+  prepareCalibration: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, "calibration") },
+  grantStandalone: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, "grant") },
   cancelCalibration: { validate: none, handle: (host) => host.cancelCalibration() },
   quickSetupConfigure: { validate: quickSetup, handle(host, [request]) {
     host.persist({
@@ -4341,7 +4446,7 @@ var table = {
     });
     return host.state();
   } },
-  startStandalone: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, false) },
+  startStandalone: { validate: displayId, handle: (host, [id]) => host.authorizeStandalone(id, "start") },
   pause: { validate: none, handle: (host) => host.setIntent("paused") },
   stop: { validate: none, handle: (host) => host.setIntent("stopped") },
   simulate: { validate: simulateRequest, handle: (host, [request]) => host.simulate(request) },
@@ -4358,7 +4463,11 @@ var table = {
     host.reconcile();
     return host.state();
   } },
-  calibrationSuggest: { validate: none, handle: (host) => host.calibrationSuggest() },
+  calibrationBegin: { validate: none, handle: (host) => host.beginCalibration() },
+  calibrationSuggest: {
+    validate: (args) => !args.length ? [] : args.length === 1 && typeof args[0] === "string" && !!args[0] ? [args[0]] : null,
+    handle: (host, [attemptId]) => host.calibrationSuggest(attemptId)
+  },
   calibrationAspectRatioConfigure: {
     validate: (args) => args.length === 1 && isGameAspectRatio(args[0]) ? [args[0]] : null,
     handle(host, [ratio]) {
@@ -4373,6 +4482,15 @@ var table = {
   calibrationDismiss: {
     validate: (args) => args.length === 1 && typeof args[0] === "string" ? [args[0]] : null,
     handle: (host, [attemptId]) => host.dismissCalibration(attemptId)
+  },
+  calibrationReset: { validate: none, handle: (host) => host.resetCalibration() },
+  calibrationSavedImage: {
+    validate: (args) => args.length === 2 && (args[0] === "combat" || args[0] === "loot") && typeof args[1] === "string" && !!args[1] && args[1].length <= 100 ? [args[0], args[1]] : null,
+    handle(host, [channel, imageId]) {
+      const bytes = host.savedCalibrationImage(channel, imageId);
+      if (!bytes) throw new Error(host.errors.imageUnavailable);
+      return jpeg4(bytes);
+    }
   },
   detectionPreview: {
     validate: (args) => !args.length ? [] : args.length === 1 && typeof args[0] === "string" && !!args[0] ? [args[0]] : null,
@@ -4403,10 +4521,7 @@ var table = {
       ...personalFeedbackRoi !== void 0 || host.savedPersonalFeedback() ? { personalFeedbackRoi: personalFeedbackRoi ?? null } : {}
     };
     if (!calibrationFitsBudget(calibration)) throw new Error(host.errors.invalidRequest);
-    host.persist({ detection: { calibration } });
-    host.clearManualPreview();
-    host.reconcile();
-    return host.state();
+    return host.saveManualCalibration("combat", calibration, preview);
   } },
   lootConfigure: { validate: lootRequest, handle(host, [request]) {
     host.persist({ loot: { enabled: request.enabled, language: request.language, sensitivity: request.sensitivity } });
@@ -4418,10 +4533,7 @@ var table = {
     if (!preview) throw new Error(host.errors.invalidRequest);
     const calibration = { ...host.calibrationSource(preview), itemsRoi, contextRoi };
     if (!lootCalibrationFitsBudget(calibration)) throw new Error(host.errors.invalidRequest);
-    host.persist({ loot: { calibration } });
-    host.clearManualPreview();
-    host.reconcile();
-    return host.state();
+    return host.saveManualCalibration("loot", calibration, preview);
   } }
 };
 async function invokePanel(host, panel, method, args) {
@@ -4453,7 +4565,7 @@ async function runCalibrationOperation(request, signal, progress) {
   if (signal.aborted) return failure("cancelled");
   try {
     const child = launchEngine("ignore");
-    return await new Promise((resolve3) => {
+    return await new Promise((resolve4) => {
       let settled = false;
       const finish = (result) => {
         if (settled) return;
@@ -4461,7 +4573,7 @@ async function runCalibrationOperation(request, signal, progress) {
         clearTimeout(timer);
         signal.removeEventListener("abort", cancelled);
         child.kill();
-        resolve3(result);
+        resolve4(result);
       };
       const unavailable = () => finish(failure("worker-failed"));
       const cancelled = () => finish(failure("cancelled"));
@@ -4560,13 +4672,13 @@ var DeltaWorker = class {
 
 // src/screenshot-reveal.ts
 import { spawn } from "node:child_process";
-import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
-import { lstatSync as lstatSync3, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync3, unlinkSync as unlinkSync4, writeFileSync as writeFileSync3 } from "node:fs";
-import { basename, dirname as dirname2, join as join5, resolve as resolve2 } from "node:path";
+import { createHash as createHash4, randomUUID as randomUUID4 } from "node:crypto";
+import { lstatSync as lstatSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync3, renameSync as renameSync4, unlinkSync as unlinkSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { basename, dirname as dirname2, join as join6, resolve as resolve3 } from "node:path";
 var revealName = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-(?:preview|full|crop)-[\da-f]{64}\.jpg$/;
 function openScreenshotInFolder(filePath) {
   const windows = process.platform === "win32";
-  const command = windows ? join5(process.env.SystemRoot ?? "C:\\Windows", "explorer.exe") : process.platform === "darwin" ? "/usr/bin/open" : "/usr/bin/xdg-open";
+  const command = windows ? join6(process.env.SystemRoot ?? "C:\\Windows", "explorer.exe") : process.platform === "darwin" ? "/usr/bin/open" : "/usr/bin/xdg-open";
   const args = windows ? [`/select,"${filePath}"`] : process.platform === "darwin" ? ["-R", filePath] : [dirname2(filePath)];
   return new Promise((done, fail) => {
     const child = spawn(command, args, { detached: true, stdio: "ignore", windowsVerbatimArguments: windows });
@@ -4578,24 +4690,24 @@ function openScreenshotInFolder(filePath) {
   });
 }
 async function revealCapture(options, capture, part) {
-  const directory = resolve2(options.directory);
+  const directory = resolve3(options.directory);
   const stamp = new Date(capture.frame.capturedAt).toISOString().replaceAll(":", "-");
   const bytes = Buffer.from(capture.jpeg.buffer, capture.jpeg.byteOffset, capture.jpeg.byteLength);
   const digest = createHash4("sha256").update(bytes).digest("hex");
-  const filePath = join5(directory, `${stamp}-${part}-${digest}.jpg`);
-  mkdirSync3(directory, { recursive: true, mode: 448 });
-  if (!lstatSync3(directory).isDirectory()) throw new Error("Screenshot directory is unavailable");
-  const existing = lstatSync3(filePath, { throwIfNoEntry: false });
+  const filePath = join6(directory, `${stamp}-${part}-${digest}.jpg`);
+  mkdirSync4(directory, { recursive: true, mode: 448 });
+  if (!lstatSync4(directory).isDirectory()) throw new Error("Screenshot directory is unavailable");
+  const existing = lstatSync4(filePath, { throwIfNoEntry: false });
   if (existing) {
-    if (!existing.isFile() || existing.size !== bytes.byteLength || !bytes.equals(readFileSync2(filePath))) throw new Error("Screenshot file has changed");
+    if (!existing.isFile() || existing.size !== bytes.byteLength || !bytes.equals(readFileSync3(filePath))) throw new Error("Screenshot file has changed");
   } else {
-    const temporary = join5(directory, `.${randomUUID3()}.tmp`);
+    const temporary = join6(directory, `.${randomUUID4()}.tmp`);
     try {
-      writeFileSync3(temporary, bytes, { flag: "wx", mode: 384 });
-      renameSync3(temporary, filePath);
+      writeFileSync4(temporary, bytes, { flag: "wx", mode: 384 });
+      renameSync4(temporary, filePath);
     } catch (error) {
       try {
-        unlinkSync4(temporary);
+        unlinkSync5(temporary);
       } catch {
       }
       throw error;
@@ -4689,11 +4801,11 @@ var windowsCalibrationHotkey = {
           onStatus(line);
         }
       });
-      exited = new Promise((resolve3) => helper.once("close", () => {
+      exited = new Promise((resolve4) => helper.once("close", () => {
         clearTimeout(startup);
         child = void 0;
         if (!released && !occupied) onStatus("unavailable");
-        resolve3();
+        resolve4();
       }));
     }).catch(() => {
       if (!released) onStatus("unavailable");
@@ -4727,8 +4839,9 @@ var DeltaWorld = class {
     this.binding = options.binding;
     this.knowledge = new KnowledgeStore(options.dataDir);
     this.identityDebug = new IdentityDebugStore(options.dataDir);
+    this.calibrationRecords = new CalibrationRecords(options.dataDir);
     this.standalone = options.standalone ?? (process.platform === "win32" ? windowsCapture : void 0);
-    const directory = options.screenshotReveal?.directory ?? (options.dataDir ? join6(options.dataDir, "worlds", this.id, "screenshots") : null);
+    const directory = options.screenshotReveal?.directory ?? (options.dataDir ? join7(options.dataDir, "worlds", this.id, "screenshots") : null);
     this.screenshotReveal = directory ? { directory, open: options.screenshotReveal?.open ?? openScreenshotInFolder } : null;
     this.queue = new EventQueue({
       frame: () => this.frame,
@@ -4788,6 +4901,10 @@ var DeltaWorld = class {
   previewRequests = /* @__PURE__ */ new Map();
   calibrationPreview = null;
   calibrationRequest = null;
+  calibrationPanelAttempt = null;
+  calibrationResetRevision = 0;
+  verifiedCalibrationSource = null;
+  calibrationRecords;
   calibrationHotkeyLease = null;
   calibrationHotkeyAttempt = null;
   calibrationLastPressMs = -Infinity;
@@ -4833,6 +4950,7 @@ var DeltaWorld = class {
   }
   async stop() {
     this.host = null;
+    this.verifiedCalibrationSource = null;
     this.pendingGrant = null;
     this.calibrationGrant = null;
     this.grantedDisplayId = null;
@@ -4855,6 +4973,7 @@ var DeltaWorld = class {
     this.unsubscribe = null;
     this.releaseCalibrationHotkey();
     this.clearCalibration();
+    this.verifiedCalibrationSource = null;
     this.binding = binding;
     this.pendingGrant = null;
     this.calibrationGrant = null;
@@ -4912,6 +5031,8 @@ var DeltaWorld = class {
       this.intent = "stopped";
     }
     const snapshot = this.snapshot();
+    const verified = this.verifiedCalibrationSource;
+    if (verified && (snapshot?.revision !== verified.revision || snapshot.displayId !== verified.displayId || this.gameAspectRatio() !== verified.aspectRatio)) this.verifiedCalibrationSource = null;
     const loot = this.lootConfig();
     const calibrationKey = this.calibrationPolicySignature(snapshot);
     if (this.calibrationPolicyKey !== null && calibrationKey !== this.calibrationPolicyKey) this.clearCalibration();
@@ -4999,7 +5120,10 @@ var DeltaWorld = class {
     this.preview = null;
     this.detectorState = null;
     this.lootState = null;
-    if (reason === "source-changed") this.clearCalibration();
+    if (reason === "source-changed") {
+      this.clearCalibration();
+      this.verifiedCalibrationSource = null;
+    }
     for (const request of this.previewRequests.values()) {
       clearTimeout(request.timer);
       request.resolve(null);
@@ -5061,6 +5185,7 @@ var DeltaWorld = class {
         this.frame = message.frame;
         this.phase = "running";
         this.reason = null;
+        if (this.verifiedCalibrationSource && !sameCalibrationSource(this.verifiedCalibrationSource.frame, message.frame)) this.verifiedCalibrationSource = null;
       }
       this.detectorState = message.detection;
       this.lootState = message.loot ?? null;
@@ -5156,6 +5281,7 @@ var DeltaWorld = class {
       detection,
       loot,
       startupCheck: startupCheck(this.frame, this.options.cfg.detection, config),
+      savedCalibration: this.savedCalibrationState(snapshot),
       speech: {
         config: this.speechConfig(),
         lastSelectedAt: this.queue.selectedAtMs() === null ? null : new Date(this.queue.selectedAtMs()).toISOString(),
@@ -5163,9 +5289,9 @@ var DeltaWorld = class {
       },
       knowledge: this.knowledge.state(),
       actions: {
-        start: !!this.binding && !!this.host && !!this.options.cfg.enabled && !blocked && (this.intent !== "running" || this.exhausted),
+        start: !!snapshot && !!this.host && !!this.options.cfg.enabled && !blocked && (this.intent !== "running" || this.exhausted),
         pause: this.intent === "running",
-        stop: this.intent !== "stopped" || this.pendingGrant !== null || this.calibrationGrant !== null,
+        stop: this.intent !== "stopped" || this.pendingGrant !== null || this.calibrationGrant !== null || this.grantedDisplayId !== null,
         simulate: this.phase === "running" && this.worker !== null && this.frame !== null && !blocked
       }
     });
@@ -5175,24 +5301,82 @@ var DeltaWorld = class {
     this.expire();
     return this.stateSnapshot();
   }
+  savedCalibrationState(snapshot) {
+    const verified = this.verifiedCalibrationSource;
+    const frame = this.frame ?? (verified && snapshot?.revision === verified.revision && snapshot.displayId === verified.displayId && this.gameAspectRatio() === verified.aspectRatio ? verified.frame : null);
+    const detection = this.options.cfg.detection, loot = this.lootConfig();
+    const checked = startupCheck(frame, { ...detection, enabled: true }, { ...loot, enabled: true });
+    const state = (channel) => {
+      const calibration = channel === "combat" ? detection.calibration : loot.calibration;
+      const record = this.calibrationRecords.matching(channel, calibration);
+      const image = record ? { id: record.id, frame: record.frame, savedAt: record.savedAt } : null;
+      if (!calibration) return { status: "missing", reason: "calibration-required", image };
+      let reason = null;
+      if (snapshot && (snapshot.displayId ? snapshot.displayId !== calibration.display.id : !calibration.display.primary)) reason = "display-changed";
+      else if ((calibration.gameAspectRatio ?? DEFAULT_GAME_ASPECT_RATIO) !== this.gameAspectRatio()) reason = "aspect-changed";
+      else if (channel === "combat" ? !calibrationFitsBudget(calibration) : !lootCalibrationFitsBudget(calibration)) reason = "roi-too-large";
+      if (reason) return { status: "invalid", reason, image };
+      const result = channel === "combat" ? checked.detection : checked.loot;
+      return { status: result.status, reason: result.reason, image };
+    };
+    return { combat: state("combat"), loot: state("loot") };
+  }
+  rememberCalibrationSource(frame) {
+    const snapshot = this.snapshot();
+    if (snapshot) this.verifiedCalibrationSource = {
+      frame: structuredClone(frame),
+      revision: snapshot.revision,
+      displayId: snapshot.displayId,
+      aspectRatio: this.gameAspectRatio()
+    };
+  }
+  savedCalibrationImage(channel, imageId) {
+    const calibration = channel === "combat" ? this.options.cfg.detection.calibration : this.lootConfig().calibration;
+    const record = this.calibrationRecords.matching(channel, calibration);
+    return record?.id === imageId ? Buffer.from(record.jpeg, "base64") : null;
+  }
+  resetCalibration() {
+    this.calibrationResetRevision++;
+    this.clearCalibration();
+    this.calibrationRequest = null;
+    this.preview = null;
+    this.verifiedCalibrationSource = null;
+    for (const request of this.previewRequests.values()) {
+      clearTimeout(request.timer);
+      request.resolve(null);
+    }
+    this.previewRequests.clear();
+    this.options.persist({ detection: { calibration: null }, loot: { calibration: null } });
+    this.calibrationRecords.clear("combat");
+    this.calibrationRecords.clear("loot");
+    return this.state();
+  }
+  saveManualCalibration(channel, calibration, capture, unavailable) {
+    if (this.validPreview(capture.frame.frameId) !== capture) throw new Error(unavailable);
+    this.options.persist(channel === "combat" ? { detection: { calibration } } : { loot: { calibration } });
+    this.rememberCalibrationSource(capture.frame);
+    this.calibrationRecords.save(channel, calibration, capture);
+    this.preview = null;
+    return this.state();
+  }
   async listStandaloneDisplays(unavailable) {
     if (!this.host || !this.options.cfg.enabled || this.binding || !this.standalone) throw new Error(unavailable);
     return this.standalone.listDisplays();
   }
   revokeCalibrationGrant() {
     if (this.pendingGrant?.calibrationOnly) this.pendingGrant = null;
-    if (!this.calibrationGrant) return;
     this.calibrationGrant = null;
     this.clearCalibration();
     this.preview = null;
   }
-  async authorizeStandalone(displayId2, calibrationOnly, unavailable) {
-    if (calibrationOnly && this.intent === "running") throw new Error(unavailable);
+  async authorizeStandalone(displayId2, mode, unavailable) {
+    const calibrationOnly = mode === "calibration";
+    if (mode !== "start" && this.intent === "running") throw new Error(unavailable);
     const request = { calibrationOnly };
     this.pendingGrant = request;
     try {
       const displays = await this.listStandaloneDisplays(unavailable);
-      if (this.pendingGrant !== request || !this.host || !this.options.cfg.enabled || !calibrationOnly && !this.host.modelFacts.accepts("image/jpeg") || !displays.some((display) => display.id === displayId2)) throw new Error(unavailable);
+      if (this.pendingGrant !== request || !this.host || !this.options.cfg.enabled || mode === "start" && !this.host.modelFacts.accepts("image/jpeg") || mode !== "start" && this.intent === "running" || !displays.some((display) => display.id === displayId2)) throw new Error(unavailable);
       if (this.options.cfg.standaloneDisplayId !== displayId2) this.options.persist({ standaloneDisplayId: displayId2 });
       this.clearCalibration();
       this.preview = null;
@@ -5202,7 +5386,9 @@ var DeltaWorld = class {
       }
       this.calibrationGrant = null;
       this.grantedDisplayId = displayId2;
-      return await this.setIntent("running", unavailable);
+      if (mode === "start") return await this.setIntent("running", unavailable);
+      this.intent = "stopped";
+      return this.state();
     } finally {
       if (this.pendingGrant === request) this.pendingGrant = null;
     }
@@ -5232,18 +5418,19 @@ var DeltaWorld = class {
     this.reconcile();
     if (this.phase !== "running" || this.blocked(this.snapshot()) || !this.worker) throw new Error(unavailable);
     if (this.simulations.size >= this.options.cfg.events.maxPending) return Promise.resolve({ accepted: false, reason: "overflow", eventId: null, state: this.stateSnapshot() });
-    const requestId = ++this.requestSequence, id = randomUUID4();
-    return new Promise((resolve3) => {
+    const requestId = ++this.requestSequence, id = randomUUID5();
+    return new Promise((resolve4) => {
       const timer = setTimeout(() => {
         this.simulations.delete(requestId);
-        resolve3({ accepted: false, reason: "worker-failed", eventId: null, state: this.stateSnapshot() });
+        resolve4({ accepted: false, reason: "worker-failed", eventId: null, state: this.stateSnapshot() });
       }, 5e3);
-      this.simulations.set(requestId, { id, timer, resolve: resolve3 });
+      this.simulations.set(requestId, { id, timer, resolve: resolve4 });
       this.worker.send({ kind: "simulate", requestId, eventId: id, eventKind: request.kind, dedupKey: request.dedupKey ?? id });
     });
   }
   async detectionPreview(unavailable, calibrationFrameId) {
     this.reconcile();
+    const resetRevision = this.calibrationResetRevision;
     if (calibrationFrameId !== void 0) {
       const preview = this.validCalibrationPreview(calibrationFrameId), policy = this.calibrationPolicy();
       if (!preview || !policy) throw new Error(unavailable);
@@ -5253,7 +5440,7 @@ var DeltaWorld = class {
       const policy = this.calibrationPolicy();
       if (!policy || this.calibrationRequest) throw new Error(unavailable);
       const result = await this.calibrationCapture("calibration-preview", policy);
-      if (result.status !== "manual-preview" || this.calibrationPolicy()?.revision !== policy.revision || (policy.displayId ? result.capture.frame.display.id !== policy.displayId : !result.capture.frame.display.primary)) throw new Error(unavailable);
+      if (resetRevision !== this.calibrationResetRevision || result.status !== "manual-preview" || this.calibrationPolicy()?.revision !== policy.revision || (policy.displayId ? result.capture.frame.display.id !== policy.displayId : !result.capture.frame.display.primary)) throw new Error(unavailable);
       return this.storeManualPreview(result.capture, unavailable, policy.revision);
     }
     const deadline = Date.now() + 5e3;
@@ -5261,18 +5448,18 @@ var DeltaWorld = class {
       await new Promise((done) => setTimeout(done, 20));
       this.reconcile();
     }
-    if (this.phase !== "running" || !this.worker || this.blocked(this.snapshot()) || this.previewRequests.size) throw new Error(unavailable);
+    if (resetRevision !== this.calibrationResetRevision || this.phase !== "running" || !this.worker || this.blocked(this.snapshot()) || this.previewRequests.size) throw new Error(unavailable);
     const generation = this.generation, aspectRatio = this.gameAspectRatio(), requestId = ++this.requestSequence;
-    const capture = await new Promise((resolve3) => {
+    const capture = await new Promise((resolve4) => {
       const timer = setTimeout(() => {
         this.previewRequests.delete(requestId);
-        resolve3(null);
+        resolve4(null);
       }, 5e3);
-      this.previewRequests.set(requestId, { resolve: resolve3, timer });
+      this.previewRequests.set(requestId, { resolve: resolve4, timer });
       this.worker.send({ kind: "preview", requestId });
     });
     this.reconcile();
-    if (!capture || generation !== this.generation || aspectRatio !== this.gameAspectRatio() || this.phase !== "running" || this.blocked(this.snapshot()) || !this.frame || !matchesCalibration(capture.frame, { display: this.frame.display, topologyRevision: this.frame.topologyRevision, roi: { x: 0, y: 0, width: 1, height: 1 } }) || capture.jpeg.byteLength > DELTA_MAX_JPEG_BYTES) throw new Error(unavailable);
+    if (resetRevision !== this.calibrationResetRevision || !capture || generation !== this.generation || aspectRatio !== this.gameAspectRatio() || this.phase !== "running" || this.blocked(this.snapshot()) || !this.frame || !matchesCalibration(capture.frame, { display: this.frame.display, topologyRevision: this.frame.topologyRevision, roi: { x: 0, y: 0, width: 1, height: 1 } }) || capture.jpeg.byteLength > DELTA_MAX_JPEG_BYTES) throw new Error(unavailable);
     return this.storeManualPreview(capture, unavailable);
   }
   storeManualPreview(capture, unavailable, calibrationRevision) {
@@ -5295,7 +5482,9 @@ var DeltaWorld = class {
     const policy = this.calibrationPolicy();
     if (!policy || this.calibrationRequest) return null;
     const result = await this.calibrationCapture("calibration-source", policy);
-    return result.status === "source" && sameCalibrationSource(result.source, capture.frame) && this.validPreview(frameId) === capture ? capture : null;
+    const current = this.validPreview(frameId) === capture;
+    if (current && result.status === "source") this.rememberCalibrationSource({ ...capture.frame, ...result.source });
+    return current && result.status === "source" && sameCalibrationSource(result.source, capture.frame) ? capture : null;
   }
   calibrationPolicy(snapshot = this.snapshot()) {
     if (!this.host || !this.options.cfg.enabled || !snapshot?.viewEnabled || !snapshot.observationEnabled) return null;
@@ -5314,15 +5503,24 @@ var DeltaWorld = class {
   }
   clearCalibration() {
     this.calibrationPreview = null;
+    this.calibrationPanelAttempt = null;
     this.calibrationRequest?.controller.abort();
     this.clearCalibrationHotkeyAttempt();
+  }
+  dismissCalibration(attemptId) {
+    if (this.calibrationPanelAttempt === attemptId) this.calibrationPanelAttempt = null;
+    if (this.calibrationHotkeyAttempt?.id === attemptId) this.calibrationHotkeyAttempt = null;
+    if (this.calibrationPreview?.attemptId === attemptId) this.calibrationPreview = null;
+    const request = this.calibrationRequest;
+    if (request?.attemptId === attemptId) {
+      this.calibrationRequest = null;
+      request.controller.abort();
+    }
   }
   clearCalibrationHotkeyAttempt() {
     const attempt = this.calibrationHotkeyAttempt;
     if (!attempt) return;
-    this.calibrationHotkeyAttempt = null;
-    if (this.calibrationPreview?.attemptId === attempt.id) this.calibrationPreview = null;
-    if (this.calibrationRequest?.attemptId === attempt.id) this.calibrationRequest.controller.abort();
+    this.dismissCalibration(attempt.id);
   }
   releaseCalibrationHotkey() {
     const lease = this.calibrationHotkeyLease;
@@ -5358,7 +5556,8 @@ var DeltaWorld = class {
     const now = Date.now(), repeated = now - this.calibrationLastPressMs < HOTKEY_REPEAT_MS;
     this.calibrationLastPressMs = now;
     if (repeated || this.calibrationRequest) return;
-    const attempt = { id: randomUUID4(), result: { status: "capturing" }, expiresAtMs: Infinity };
+    if (this.calibrationPanelAttempt) this.dismissCalibration(this.calibrationPanelAttempt);
+    const attempt = { id: randomUUID5(), result: { status: "capturing" }, expiresAtMs: Infinity };
     this.calibrationHotkeyAttempt = attempt;
     const result = await this.calibrationSuggest(attempt.id).catch(() => ({ status: "capture-unavailable" }));
     if (this.calibrationHotkeyAttempt !== attempt) return;
@@ -5396,13 +5595,13 @@ var DeltaWorld = class {
     } catch {
       if (current()) return { status: "capture-unavailable", reason: "worker-exception" };
     } finally {
-      this.calibrationRequest = null;
+      if (this.calibrationRequest?.controller === controller) this.calibrationRequest = null;
     }
     return { status: "capture-unavailable", reason: controller.signal.reason === "id-saved" ? "id-saved" : this.host && !this.calibrationPolicy() ? "permission-revoked" : "cancelled" };
   }
   async identitySuggest() {
     this.reconcile();
-    const attemptId = randomUUID4(), started = Date.now(), saved = this.identitySaveRevision;
+    const attemptId = randomUUID5(), started = Date.now(), saved = this.identitySaveRevision;
     const snapshot = this.calibrationPolicy(), store = this.identityDebug;
     let screenshot = null, recognitionReason;
     const record = (event) => store.record(attemptId, event);
@@ -5435,17 +5634,32 @@ var DeltaWorld = class {
     const cfg = this.options.cfg;
     return JSON.stringify([snapshot, cfg.enabled, cfg.detection.language, cfg.detection.calibration, this.lootConfig().calibration, this.gameAspectRatio()]);
   }
+  beginCalibration() {
+    this.reconcile();
+    if (!this.calibrationPolicy() || this.calibrationRequest) return null;
+    this.clearCalibrationHotkeyAttempt();
+    this.calibrationPreview = null;
+    return this.calibrationPanelAttempt = randomUUID5();
+  }
+  activeCalibrationAttempt(attemptId) {
+    return this.calibrationPanelAttempt === attemptId || this.calibrationHotkeyAttempt?.id === attemptId;
+  }
   async calibrationSuggest(attemptId) {
     this.reconcile();
+    const resetRevision = this.calibrationResetRevision;
     const snapshot = this.calibrationPolicy();
     if (!snapshot || this.calibrationRequest) return { status: "capture-unavailable" };
-    if (attemptId === void 0) this.clearCalibrationHotkeyAttempt();
+    if (attemptId !== void 0 && !this.activeCalibrationAttempt(attemptId)) return { status: "capture-unavailable" };
+    if (attemptId === void 0) {
+      this.clearCalibrationHotkeyAttempt();
+      if (this.calibrationPanelAttempt) this.dismissCalibration(this.calibrationPanelAttempt);
+    }
     this.calibrationPreview = null;
     const result = await this.calibrationCapture("calibration-suggest", snapshot, attemptId);
-    if (attemptId !== void 0 && this.calibrationHotkeyAttempt?.id !== attemptId) return { status: "capture-unavailable" };
+    if (resetRevision !== this.calibrationResetRevision || attemptId !== void 0 && !this.activeCalibrationAttempt(attemptId)) return { status: "capture-unavailable" };
     if (result.status === "source" || result.status === "identity" || result.status === "manual-preview" || result.status === "capture-unavailable") return { status: "capture-unavailable" };
     const { capture } = result;
-    if (!capture) return result.status === "ready" || result.status === "inventory-ready" ? { status: "capture-unavailable" } : { status: result.status };
+    if (!capture) return result.status === "ready" || result.status === "inventory-ready" || result.status === "visual-candidate" ? { status: "capture-unavailable" } : { status: result.status, ...result.visual && { visual: result.visual } };
     const { frame } = capture;
     if ((snapshot.displayId ? frame.display.id !== snapshot.displayId : !frame.display.primary) || this.frame && !sameCalibrationSource(this.frame, frame) || capture.jpeg.byteLength > DELTA_MAX_JPEG_BYTES) return { status: "capture-unavailable" };
     const size = jpegSize(capture.jpeg);
@@ -5459,15 +5673,28 @@ var DeltaWorld = class {
         return structuredClone({ status: "unsupported-layout", frame, expiresAt });
       }
       this.calibrationPreview.regions = { loot: structuredClone(result.loot) };
+      this.calibrationPreview.sources = { loot: "detected" };
       return this.saveCalibrationSuggestion({ status: "inventory-ready", frame, expiresAt, loot: result.loot, sources: { loot: "detected" } });
     }
-    if (result.status !== "ready") return structuredClone({ status: result.status, frame, expiresAt });
+    if (result.status === "visual-candidate") return structuredClone({ status: result.status, frame, expiresAt, visual: result.visual });
+    if (result.status !== "ready") return structuredClone({ status: result.status, frame, expiresAt, ...result.visual && { visual: result.visual } });
+    const visual = result.visual ? { visual: result.visual } : {};
     const regions = calibrationRegions(frame, this.gameAspectRatio(), this.options.cfg.detection.calibration, this.lootConfig().calibration, result.anchors);
-    if (!regions) return result.anchors ? structuredClone({ status: "preparation-only", anchors: result.anchors, frame, expiresAt }) : structuredClone({ status: "unsupported-layout", frame, expiresAt });
+    if (!regions) return result.anchors ? structuredClone({ status: "preparation-only", anchors: result.anchors, frame, expiresAt, ...visual }) : structuredClone({ status: "unsupported-layout", frame, expiresAt, ...visual });
     const combat = this.options.cfg.detection.language === "en-US" ? { roi: regions.combat.roi, personalFeedbackRoi: null } : regions.combat;
     const suggestion = { ...regions, combat };
     this.calibrationPreview.regions = structuredClone(suggestion);
-    return this.saveCalibrationSuggestion({ status: "ready", frame, nickname: null, expiresAt, ...result.anchors && { anchors: result.anchors }, ...suggestion });
+    this.calibrationPreview.sources = regions.sources;
+    return this.saveCalibrationSuggestion({
+      status: "ready",
+      frame,
+      nickname: null,
+      expiresAt,
+      ...result.anchors && { anchors: result.anchors },
+      ...result.assisted && { assisted: result.assisted },
+      ...visual,
+      ...suggestion
+    });
   }
   async saveCalibrationSuggestion(result) {
     try {
@@ -5480,7 +5707,7 @@ var DeltaWorld = class {
   validCalibrationPreview(frameId) {
     this.reconcile();
     const preview = this.calibrationPreview;
-    return preview && preview.capture.frame.frameId === frameId && this.calibrationPolicy()?.revision === preview.revision && (!this.frame || sameCalibrationSource(this.frame, preview.capture.frame)) ? preview : null;
+    return preview && preview.capture.frame.frameId === frameId && this.calibrationPolicy()?.revision === preview.revision && (preview.attemptId === void 0 || this.activeCalibrationAttempt(preview.attemptId)) && (!this.frame || sameCalibrationSource(this.frame, preview.capture.frame)) ? preview : null;
   }
   readablePreview(frameId) {
     return this.validPreview(frameId) ?? this.validCalibrationPreview(frameId)?.capture ?? null;
@@ -5496,10 +5723,12 @@ var DeltaWorld = class {
     const snapshot = this.calibrationPolicy(), preview = this.validCalibrationPreview(request.frameId);
     if (!snapshot || !preview?.regions || this.calibrationRequest) throw new Error(unavailable);
     const { regions } = preview;
-    if (request.combat !== void 0 && !isDeepStrictEqual(request.combat, regions.combat) || request.loot !== void 0 && !isDeepStrictEqual(request.loot, regions.loot)) throw new Error(invalidRequest);
+    if (request.combat !== void 0 && !isDeepStrictEqual2(request.combat, regions.combat) || request.loot !== void 0 && !isDeepStrictEqual2(request.loot, regions.loot)) throw new Error(invalidRequest);
     const result = await this.calibrationCapture("calibration-source", snapshot, preview.attemptId);
     const { frame } = preview.capture;
-    if (result.status !== "source" || !sameCalibrationSource(result.source, frame) || this.validCalibrationPreview(request.frameId) !== preview) {
+    const current = this.validCalibrationPreview(request.frameId) === preview;
+    if (current && result.status === "source") this.rememberCalibrationSource({ ...frame, ...result.source });
+    if (!current || result.status !== "source" || !sameCalibrationSource(result.source, frame)) {
       if (!retainPreview && this.calibrationPreview === preview) {
         this.calibrationPreview = null;
         if (preview.attemptId) this.clearCalibrationHotkeyAttempt();
@@ -5511,6 +5740,9 @@ var DeltaWorld = class {
       ...regions.combat && { detection: { calibration: { ...source2, ...regions.combat } } },
       ...regions.loot && { loot: { calibration: { ...source2, ...regions.loot } } }
     });
+    this.rememberCalibrationSource(frame);
+    if (regions.combat && preview.sources?.combat !== "saved") this.calibrationRecords.save("combat", { ...source2, ...regions.combat }, preview.capture);
+    if (regions.loot && preview.sources?.loot !== "saved") this.calibrationRecords.save("loot", { ...source2, ...regions.loot }, preview.capture);
     if (retainPreview) this.calibrationPolicyKey = this.calibrationPolicySignature(this.snapshot());
     if (!retainPreview) {
       this.calibrationPreview = null;
@@ -5548,25 +5780,26 @@ var DeltaWorld = class {
         this.knowledge.restore();
       },
       listStandaloneDisplays: () => this.listStandaloneDisplays(errors.unavailable),
-      authorizeStandalone: (displayId2, calibrationOnly) => this.authorizeStandalone(displayId2, calibrationOnly, errors.unavailable),
+      authorizeStandalone: (displayId2, mode) => this.authorizeStandalone(displayId2, mode, errors.unavailable),
       cancelCalibration: () => {
+        this.pendingGrant = null;
         this.revokeCalibrationGrant();
         return this.state();
       },
-      hasBinding: () => !!this.binding,
       setIntent: (intent) => this.setIntent(intent, errors.unavailable),
       reconcile: () => {
         this.reconcile();
       },
       previewForSave: (frameId) => this.previewForSave(frameId),
       calibrationSource: (capture) => ({ display: capture.frame.display, topologyRevision: capture.frame.topologyRevision, gameAspectRatio: this.gameAspectRatio() }),
-      clearManualPreview: () => {
-        this.preview = null;
-      },
-      calibrationSuggest: () => this.calibrationSuggest(),
+      saveManualCalibration: (channel, calibration, capture) => this.saveManualCalibration(channel, calibration, capture, errors.unavailable),
+      savedCalibrationImage: (channel, imageId) => this.savedCalibrationImage(channel, imageId),
+      resetCalibration: () => this.resetCalibration(),
+      beginCalibration: () => this.beginCalibration(),
+      calibrationSuggest: (attemptId) => this.calibrationSuggest(attemptId),
       calibrationApply: (request) => this.calibrationApply(request, errors.invalidRequest, errors.unavailable),
       dismissCalibration: (attemptId) => {
-        if (this.calibrationHotkeyAttempt?.id === attemptId) this.clearCalibrationHotkeyAttempt();
+        this.dismissCalibration(attemptId);
         return this.state();
       },
       detectionPreview: (frameId) => this.detectionPreview(errors.unavailable, frameId),

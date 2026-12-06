@@ -1,6 +1,6 @@
 import type { Language } from 'cortico/core/language.ts';
 import type { WebUi } from 'cortico/web/shared/client-panel.ts';
-import { DEFAULT_GAME_ASPECT_RATIO, DELTA_GAME_ASPECT_RATIOS, type DeltaCalibrationSuggestion, type DeltaGameAspectRatio, type DeltaRoi, type DeltaState } from '../protocol.ts';
+import { DEFAULT_GAME_ASPECT_RATIO, DELTA_GAME_ASPECT_RATIOS, type DeltaCalibrationSuggestion, type DeltaCalibrationVisualCandidate, type DeltaGameAspectRatio, type DeltaRoi, type DeltaState } from '../protocol.ts';
 import { configGroupText } from '../i18n/config-groups.ts';
 import { calibrationText } from './strings-calibration.ts';
 import { identityText } from './strings-identity.ts';
@@ -13,10 +13,13 @@ import { startupText } from './strings-startup.ts';
 import { observerText } from './strings.ts';
 import type { ScreenshotMenu } from './screenshot-menu.ts';
 import { calibrationGuide } from './calibration-guide.ts';
+import { savedCalibrationText } from './strings-saved-calibration.ts';
+import { calibrationCandidates } from './calibration-candidates.ts';
+import { calibrationVisualText } from './strings-calibration-visual.ts';
 
 type Suggestion = Extract<DeltaCalibrationSuggestion, { status: 'ready' | 'inventory-ready' | 'preparation-only' }>;
-type Failure = Exclude<DeltaCalibrationSuggestion['status'], Suggestion['status']> | 'source-changed' | 'expired' | 'failed';
-type Stage = 'idle' | 'countdown' | 'loading' | Suggestion['status'] | 'saving' | 'saved' | Failure;
+type Failure = Exclude<DeltaCalibrationSuggestion['status'], Suggestion['status'] | 'visual-candidate'> | 'source-changed' | 'expired' | 'failed' | 'cancel-failed';
+type Stage = 'idle' | 'countdown' | 'loading' | Suggestion['status'] | 'visual-candidate' | 'saving' | 'saved' | Failure;
 type Hotkey = DeltaState['calibrationHotkey'];
 interface CaptureSource {
   displayId: string; topologyRevision?: string; gameAspectRatio: DeltaGameAspectRatio;
@@ -29,12 +32,14 @@ interface QuickCalibrationContext {
   signal: AbortSignal;
   panel: HTMLElement;
   identity: HTMLElement;
+  savedCalibration: HTMLElement;
   screenshots: ScreenshotMenu;
   suggest(signal: AbortSignal): Promise<DeltaCalibrationSuggestion>;
+  cancelPending(): Promise<void>;
   image(frameId: string, signal: AbortSignal): Promise<Blob>;
   setAspectRatio(ratio: DeltaGameAspectRatio): Promise<void>;
   dismiss(attemptId: string): Promise<void>;
-  openManual(frameId?: string): void | Promise<void>;
+  openManual(frameId?: string, candidates?: readonly DeltaCalibrationVisualCandidate[]): void | Promise<void>;
   onChange(): void;
 }
 
@@ -44,6 +49,7 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
   const { ui, language, signal, panel } = ctx;
   const doc = panel.ownerDocument;
   const T = calibrationText(language), H = calibrationHotkeyText(language), D = detectionText(language), L = lootText(language);
+  const V = calibrationVisualText(language);
   const { outputNumber, capturedAt } = observerText(language);
   const I = identityText(language);
   const startup = startupText(language);
@@ -81,15 +87,11 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
   status.setAttribute('role', 'status');
   const instructions = calibrationHint(ui, start, I.team, 'delta-team-hint');
   const guide = calibrationGuide(ui, language);
-  const savedAreas = ui.h('footer', 'delta-saved-areas delta-note');
-  savedAreas.setAttribute('role', 'status');
-  const combatSummary = ui.h('span'), lootSummary = ui.h('span');
-  savedAreas.append(combatSummary, lootSummary);
   const enable = ui.h('p', 'delta-note', T.enable);
   const manual = ui.button(dashboardText(language).calibration, { size: 'sm', onClick: async () => {
     const frameId = expiresAtMs > Date.now() ? previewFrameId ?? undefined : undefined;
     // Transfer the retained screenshot before dismissing a hotkey attempt that owns it.
-    await ctx.openManual(frameId);
+    await ctx.openManual(frameId, frameId ? previewCandidates : undefined);
     if (!signal.aborted && (previewFrameId === frameId || !frameId) && (hotkeyAttemptId || previewFrameId)) cancelAttempt();
   } });
   manual.dataset.calibrationAction = 'manual';
@@ -110,6 +112,7 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
   captureResolution.dataset.calibrationResolution = '';
   captureCaption.append(captureDisplay, captureResolution, captureTime);
   const previewSurface = ui.h('div', 'delta-quick-preview-surface');
+  const candidates = calibrationCandidates(ui, language);
   const image = ui.h('img', 'delta-calibration-image');
   image.alt = D.previewAlt;
   image.draggable = false;
@@ -136,18 +139,19 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
   });
   const legend = ui.h('ul', 'delta-quick-legend');
   legend.append(...boxes.map(({ legend }) => legend));
-  previewSurface.append(image, ...boxes.map(({ box }) => box));
+  previewSurface.append(image, ...boxes.map(({ box }) => box), candidates.overlay);
   const preset = ui.h('p', 'delta-note');
-  preview.append(captureCaption, previewSurface, legend, preset);
+  preview.append(captureCaption, previewSurface, legend, preset, candidates.legend, candidates.hint);
   const attempt = ui.h('div', 'delta-quick-attempt');
-  attempt.append(status, enable, preview, actions);
-  body.append(heading, instructions, ratioHint, guide, attempt);
+  attempt.append(ui.h('h5', 'delta-saved-calibration-title', savedCalibrationText(language).attempt), status, enable, preview, actions);
+  body.append(heading, instructions, ratioHint, ctx.savedCalibration, guide, attempt);
   area.append(title, body);
-  element.append(area, ctx.identity, savedAreas);
+  element.append(area, ctx.identity);
 
   let stage: Stage = 'idle';
-  let allowed = false, blocked = false, ratioBusy = false, expiresAtMs = 0;
+  let allowed = false, blocked = false, ratioBusy = false, cancelling = false, expiresAtMs = 0;
   let previewFrameId: string | null = null;
+  let previewCandidates: readonly DeltaCalibrationVisualCandidate[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | null = null;
   let previewUrl: string | null = null;
@@ -161,25 +165,26 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
     'ocr-unavailable': T.ocrUnavailable, 'capture-unavailable': T.captureUnavailable,
     'source-changed': startup.reasons['display-changed'],
     expired: T.expired, failed: T.failed, 'save-failed': T.failed,
+    'cancel-failed': T.cancelFailed,
   };
 
   function canApply(): boolean { return stage === 'ready' || stage === 'inventory-ready'; }
-  function locked(): boolean { return ratioBusy || stage === 'countdown' || stage === 'loading' || canApply() || stage === 'saving'; }
-  function pending(): boolean { return ratioBusy || stage === 'saving' || (stage === 'loading' && !hotkeyAttemptId); }
+  function locked(): boolean { return cancelling || ratioBusy || stage === 'countdown' || stage === 'loading' || canApply() || stage === 'saving'; }
+  function pending(): boolean { return cancelling || ratioBusy || stage === 'saving' || (stage === 'loading' && !hotkeyAttemptId); }
   function updateControls(): void {
     const failed = stage in failures;
     const hasPreview = previewFrameId !== null;
     const label = hasPreview || failed ? T.recapture : T.start;
     if (start.textContent !== label) start.textContent = label;
-    const running = stage === 'countdown' || stage === 'loading' || stage === 'saving';
+    const running = cancelling || stage === 'countdown' || stage === 'loading' || stage === 'saving';
     start.disabled = !allowed || blocked || ratioBusy || running;
     ratio.disabled = !captureSource || blocked || ratioBusy || running;
     preview.hidden = !hasPreview;
     cancel.textContent = stage === 'saved' ? T.closePreview : T.cancel;
     cancel.hidden = !running && !hasPreview;
-    cancel.disabled = stage === 'saving';
-    manual.hidden = !failed && stage !== 'preparation-only' && stage !== 'saved';
-    manual.disabled = blocked;
+    cancel.disabled = cancelling || stage === 'saving';
+    manual.hidden = !failed && stage !== 'preparation-only' && stage !== 'visual-candidate' && stage !== 'saved';
+    manual.disabled = cancelling || blocked;
     enable.hidden = stage !== 'saved';
     guide.hidden = running || hasPreview;
     attempt.hidden = stage === 'idle';
@@ -227,6 +232,8 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
     controller?.abort();
     controller = null;
     previewFrameId = null;
+    previewCandidates = [];
+    candidates.draw();
     image.removeAttribute('src');
     delete image.dataset.frameId;
     captureDisplay.textContent = captureResolution.textContent = captureTime.textContent = '';
@@ -249,9 +256,19 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
     hotkeyResultHandled = false;
     if (dismiss) void ctx.dismiss(id).catch(() => {});
   }
-  function cancelAttempt(): void {
+  async function cancelAttempt(): Promise<void> {
+    if (cancelling) return;
+    const waitForCancellation = stage === 'loading' && !hotkeyAttemptId;
+    cancelling = waitForCancellation;
     forgetHotkeyAttempt(true);
     finish('idle');
+    if (!waitForCancellation) return;
+    try { await ctx.cancelPending(); }
+    catch { if (!signal.aborted) show('cancel-failed', T.cancelFailed); }
+    finally {
+      cancelling = false;
+      if (!signal.aborted) { updateControls(); ctx.onChange(); }
+    }
   }
   function begin(): void {
     if (start.disabled || signal.aborted) return;
@@ -303,12 +320,19 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
       captureTime.textContent = capturedAt(formatTime.format(new Date(timestamp)));
       const found = value.status === 'ready' || value.status === 'inventory-ready' || value.status === 'preparation-only';
       drawRegions(found ? value : null);
+      previewCandidates = value.status === 'visual-candidate' ? value.visual.candidates : [];
+      candidates.draw(previewCandidates);
       previewUrl = URL.createObjectURL(blob);
       image.src = previewUrl;
       image.dataset.frameId = frame.frameId;
       const saved = value.status === 'ready' || value.status === 'inventory-ready';
       if (!saved) timer = setTimeout(expire, expiresAtMs - Date.now());
-      show(saved ? 'saved' : value.status, saved ? T.saved : value.status === 'preparation-only' ? T.preparationOnly : failures[value.status as Failure]);
+      const visualReason = 'visual' in value ? value.visual?.reason : null;
+      const message = saved ? value.status === 'ready' && value.assisted === 'visual' ? V.saved : T.saved
+        : value.status === 'visual-candidate' ? V.candidate : value.status === 'preparation-only' ? T.preparationOnly
+        : visualReason && (value.status === 'scene-unrecognized' || value.status === 'unsupported-layout')
+          ? V.reasons[visualReason] : failures[value.status as Failure];
+      show(saved ? 'saved' : value.status, message);
     } catch {
       if (!requestSignal.aborted) finish('capture-unavailable');
     }
@@ -393,22 +417,23 @@ export function quickCalibrationView(ctx: QuickCalibrationContext) {
     start.focus();
     return true;
   }
-  return { element, locked, pending, focusStart, update(enabled: boolean, isBusy: boolean, hotkey?: Hotkey, source?: CaptureSource, unavailable = false) {
+  return { element, locked, pending, focusStart, reset() {
+    forgetHotkeyAttempt(false);
+    finish('idle');
+  }, update(enabled: boolean, isBusy: boolean, hotkey?: Hotkey, source?: CaptureSource, unavailable = false) {
     allowed = enabled;
     blocked = isBusy;
     updateShortcut(hotkey, unavailable);
     const sourceChanged = source && captureSource && (source.displayId !== captureSource.displayId
       || (source.topologyRevision && captureSource.topologyRevision && source.topologyRevision !== captureSource.topologyRevision));
     const ratioChanged = captureSource && source && captureSource.gameAspectRatio !== source.gameAspectRatio;
+    const savedChanged = captureSource && source && JSON.stringify([captureSource.combat, captureSource.loot]) !== JSON.stringify([source.combat, source.loot]);
     captureSource = source;
-    savedAreas.hidden = !source;
-    const combat = source?.combat ? [I.saved, D.feed, source.combat.personalFeedbackRoi ? T.personal : ''].filter(Boolean).join(' · ') : startup.statuses.missing;
-    const loot = source?.loot ? [I.saved, L.items, L.context].join(' · ') : startup.statuses.missing;
-    const combatStatus = `${startup.combat} · ${combat}`, lootStatus = `${startup.loot} · ${loot}`;
-    if (combatSummary.textContent !== combatStatus) combatSummary.textContent = combatStatus;
-    if (lootSummary.textContent !== lootStatus) lootSummary.textContent = lootStatus;
     if (!ratioBusy) ratio.value = source?.gameAspectRatio ?? DEFAULT_GAME_ASPECT_RATIO;
-    if (ratioChanged && (locked() || previewFrameId) && stage !== 'saving') {
+    if (savedChanged && stage === 'saved') {
+      forgetHotkeyAttempt(false);
+      finish('idle');
+    } else if (ratioChanged && (locked() || previewFrameId) && stage !== 'saving') {
       forgetHotkeyAttempt(false);
       finish('idle');
     } else if ((!enabled || sourceChanged) && (locked() || previewFrameId) && stage !== 'saving') {
